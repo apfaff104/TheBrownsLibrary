@@ -1,0 +1,7 @@
+# Local Google OAuth credentials and tokens
+desktop_app/credentials.json
+desktop_app/token.json
+
+# Python-generated files
+__pycache__/
+*.py[cod]

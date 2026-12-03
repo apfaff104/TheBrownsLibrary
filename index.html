@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Search and browse the books in my personal library.">
+  <title>My Library</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="site-title" href="./" aria-label="My Library home">My Library</a>
+    <p id="book-count" class="book-count" aria-live="polite">Loading library…</p>
+  </header>
+
+  <main id="app" class="page-content">
+    <section id="library-view" aria-labelledby="library-heading">
+      <h1 id="library-heading">The collection</h1>
+      <div class="toolbar">
+        <label class="search-control" for="search-input">
+          <span>Search</span>
+          <input id="search-input" type="search" placeholder="Title, ISBN, shelf, tags…" autocomplete="off">
+        </label>
+        <label class="sort-control" for="sort-select">
+          <span>Sort by</span>
+          <select id="sort-select">
+            <option value="title-asc">Title (A–Z)</option>
+            <option value="title-desc">Title (Z–A)</option>
+            <option value="shelf-asc">Bookshelf</option>
+            <option value="pages-desc">Page length (longest)</option>
+            <option value="pages-asc">Page length (shortest)</option>
+          </select>
+        </label>
+      </div>
+      <p id="status-message" class="status-message" role="status">Loading books…</p>
+      <ul id="book-list" class="book-list" aria-label="Books"></ul>
+    </section>
+
+    <section id="detail-view" aria-live="polite" hidden>
+      <button id="back-button" class="back-button" type="button">← Back to library</button>
+      <article id="book-detail" class="book-detail"></article>
+    </section>
+  </main>
+</body>
+</html>
