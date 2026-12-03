@@ -1,0 +1,45 @@
+/* CSS HEX */
+--dusty-olive: #5a735bff;
+--granite: #415141ff;
+--sunlit-clay: #d0a157ff;
+--terracotta-clay: #95524eff;
+--floral-white: #fdf7ebff;
+
+/* CSS HSL */
+--dusty-olive: hsla(122, 12%, 40%, 1);
+--granite: hsla(120, 11%, 29%, 1);
+--sunlit-clay: hsla(37, 56%, 58%, 1);
+--terracotta-clay: hsla(3, 31%, 45%, 1);
+--floral-white: hsla(40, 82%, 96%, 1);
+
+/* SCSS HEX */
+$dusty-olive: #5a735bff;
+$granite: #415141ff;
+$sunlit-clay: #d0a157ff;
+$terracotta-clay: #95524eff;
+$floral-white: #fdf7ebff;
+
+/* SCSS HSL */
+$dusty-olive: hsla(122, 12%, 40%, 1);
+$granite: hsla(120, 11%, 29%, 1);
+$sunlit-clay: hsla(37, 56%, 58%, 1);
+$terracotta-clay: hsla(3, 31%, 45%, 1);
+$floral-white: hsla(40, 82%, 96%, 1);
+
+/* SCSS RGB */
+$dusty-olive: rgba(90, 115, 91, 1);
+$granite: rgba(65, 81, 65, 1);
+$sunlit-clay: rgba(208, 161, 87, 1);
+$terracotta-clay: rgba(149, 82, 78, 1);
+$floral-white: rgba(253, 247, 235, 1);
+
+/* SCSS Gradient */
+$gradient-top: linear-gradient(0deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-right: linear-gradient(90deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-bottom: linear-gradient(180deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-left: linear-gradient(270deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-top-right: linear-gradient(45deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-bottom-right: linear-gradient(135deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-top-left: linear-gradient(225deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-bottom-left: linear-gradient(315deg, #5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
+$gradient-radial: radial-gradient(#5a735bff, #415141ff, #d0a157ff, #95524eff, #fdf7ebff);
