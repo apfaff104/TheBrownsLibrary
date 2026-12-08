@@ -4,13 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Search and browse the books and vinyl records in my personal library.">
-  <title>My Library</title>
+  <title>Ex Libris the Brown Family</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
 </head>
 <body>
+  <section id="password-gate" class="password-gate" aria-labelledby="password-prompt">
+    <div class="password-gate__content">
+      <img class="password-gate__logo" src="Assets/ex%20libris%20stamp_white.png" alt="">
+      <p id="password-prompt" class="password-gate__prompt">Input password to start browsing</p>
+      <form id="password-form" class="password-form">
+        <label class="visually-hidden" for="password-input">Password</label>
+        <input id="password-input" type="password" autocomplete="current-password" required>
+        <button type="submit">Enter password</button>
+      </form>
+      <p id="password-error" class="password-error" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <div id="library-site" hidden>
   <header class="site-header">
-    <a class="site-title" href="./" aria-label="My Library home">My Library</a>
+    <a class="site-title" href="./" aria-label="Ex Libris the Brown Family home">Ex Libris the Brown Family</a>
     <p id="book-count" class="book-count" aria-live="polite">Loading library…</p>
   </header>
 
@@ -46,5 +60,9 @@
       <article id="book-detail" class="book-detail"></article>
     </section>
   </main>
+  <div class="site-mark" aria-hidden="true">
+    <img src="Assets/ex%20libris%20stamp_green.png" alt="">
+  </div>
+  </div>
 </body>
 </html>

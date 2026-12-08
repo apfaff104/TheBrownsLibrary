@@ -1,4 +1,6 @@
 const CSV_URL = "Assets/thebrowns_library.csv";
+const SITE_NAME = "Ex Libris the Brown Family";
+const PASSWORD_SHA256 = "5ad6e73146ad977a7e29f5eb42280781866ee24a4ee3ea2e24a6a5ab51cc1397";
 
 const requiredFields = [
   ["title", "Book Title"],
@@ -36,6 +38,11 @@ const libraryHeading = document.querySelector("#library-heading");
 const collectionTabs = [...document.querySelectorAll("[data-collection]")];
 const bookDetail = document.querySelector("#book-detail");
 const backButton = document.querySelector("#back-button");
+const passwordGate = document.querySelector("#password-gate");
+const passwordForm = document.querySelector("#password-form");
+const passwordInput = document.querySelector("#password-input");
+const passwordError = document.querySelector("#password-error");
+const librarySite = document.querySelector("#library-site");
 let items = [];
 let activeType = "book";
 
@@ -239,7 +246,7 @@ function renderDetail(index) {
   bookDetail.replaceChildren(cover, copy);
   listView.hidden = true;
   detailView.hidden = false;
-  document.title = `${item.title} · My Library`;
+  document.title = `${item.title} · ${SITE_NAME}`;
   window.scrollTo(0, 0);
   return true;
 }
@@ -271,7 +278,7 @@ function changeCollection(type) {
     detailView.hidden = true;
   }
   listView.hidden = false;
-  document.title = "My Library";
+  document.title = SITE_NAME;
   renderList();
 }
 
@@ -283,7 +290,7 @@ function syncRoute() {
   }
   detailView.hidden = true;
   listView.hidden = false;
-  document.title = "My Library";
+  document.title = SITE_NAME;
   renderList();
 }
 
@@ -323,4 +330,40 @@ async function loadLibrary() {
   }
 }
 
-loadLibrary();
+function openLibrary() {
+  passwordGate.hidden = true;
+  librarySite.hidden = false;
+  passwordInput.value = "";
+  try {
+    sessionStorage.setItem("libraryUnlocked", "true");
+  } catch {
+    // The gate still works for this page view if session storage is unavailable.
+  }
+  loadLibrary();
+}
+
+passwordForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  passwordError.textContent = "";
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(passwordInput.value));
+    const enteredHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (enteredHash === PASSWORD_SHA256) {
+      openLibrary();
+      return;
+    }
+  } catch {
+    passwordError.textContent = "Password check is unavailable in this browser.";
+    return;
+  }
+  passwordInput.value = "";
+  passwordError.textContent = "Incorrect password.";
+});
+
+let alreadyUnlocked = false;
+try {
+  alreadyUnlocked = sessionStorage.getItem("libraryUnlocked") === "true";
+} catch {
+  alreadyUnlocked = false;
+}
+if (alreadyUnlocked) openLibrary();

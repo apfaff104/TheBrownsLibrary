@@ -16,6 +16,16 @@ from urllib.request import Request, urlopen
 APP_DIRECTORY = Path(__file__).resolve().parent
 CREDENTIALS_FILE = APP_DIRECTORY / "credentials.json"
 CSV_FILE = APP_DIRECTORY.parent / "Assets" / "thebrowns_library.csv"
+SHELF_IMAGE_FILE = APP_DIRECTORY.parent / "Assets" / "bookshelf.png"
+LOGO_LARGE_FILE = APP_DIRECTORY.parent / "Assets" / "ex libris stamp_green_180.png"
+LOGO_SMALL_FILE = APP_DIRECTORY.parent / "Assets" / "ex libris stamp_green_70.png"
+DUSTY_OLIVE = "#5a735b"
+GRANITE = "#415141"
+SUNLIT_CLAY = "#d0a157"
+TERRACOTTA_CLAY = "#95524e"
+FLORAL_WHITE = "#fdf7eb"
+SURFACE_WHITE = "#fffdf8"
+BORDER_COLOR = "#d9d5c9"
 CSV_LOCK = threading.Lock()
 FIELDS = [
     ("title", "Book Title"),
@@ -28,6 +38,17 @@ FIELDS = [
     ("tags", "Tags"),
 ]
 MULTILINE_FIELDS = {"summary", "notes"}
+VINYL_GENRES = [
+    "Classical",
+    "Jazz",
+    "Christian Contemporary",
+    "Vintage Vocals",
+    "Christmas",
+    "Other Sesonal",
+    "Film",
+    "Dance",
+    "Other",
+]
 VINYL_FIELDS = [
     ("title", "Album title"),
     ("artist", "Artist"),
@@ -164,7 +185,6 @@ def get_discogs_release(release_id: str, barcode: str) -> dict[str, str]:
         if format_info.get("name"):
             format_parts.append(format_info["name"])
         format_parts.extend(format_info.get("descriptions", []))
-    genres = payload.get("genres", []) + payload.get("styles", [])
     images = payload.get("images", [])
     cover = next(
         (image.get("uri", "") for image in images if image.get("type") == "primary" and image.get("uri")),
@@ -177,7 +197,7 @@ def get_discogs_release(release_id: str, barcode: str) -> dict[str, str]:
         "year": str(payload.get("year", "")),
         "label": ", ".join(labels),
         "format": ", ".join(dict.fromkeys(format_parts)),
-        "genre": ", ".join(dict.fromkeys(genres)),
+        "genre": "",
         "discogs_url": str(payload.get("uri", "")),
         "vinyl_cover": cover,
         "shelf": "",
@@ -295,22 +315,95 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
 class LibraryManager(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Personal Library")
-        self.geometry("620x260")
-        self.minsize(520, 230)
+        self.title("Ex Libris the Brown Family — Library Entry")
+        self.geometry("620x440")
+        self.minsize(520, 380)
+        self.configure(background=FLORAL_WHITE)
+        self._configure_style()
+        self.logo_large = self._load_logo(LOGO_LARGE_FILE)
+        self.logo_small = self._load_logo(LOGO_SMALL_FILE)
         self.forms: dict[str, dict] = {}
         self.pages: dict[str, ttk.Frame] = {}
         self.active_type = "book"
         self._build_form()
 
+    def _configure_style(self) -> None:
+        style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(".", background=FLORAL_WHITE, foreground=GRANITE, font=("Georgia", 10))
+        style.configure("TFrame", background=FLORAL_WHITE)
+        style.configure("TLabel", background=FLORAL_WHITE, foreground=GRANITE)
+        style.configure("StartTitle.TLabel", font=("Georgia", 18, "bold"), foreground=GRANITE)
+        style.configure("Prompt.TLabel", font=("Georgia", 12, "italic"), foreground=GRANITE)
+        style.configure("TButton", background=DUSTY_OLIVE, foreground=FLORAL_WHITE, padding=(12, 8), borderwidth=0)
+        style.map(
+            "TButton",
+            background=[("pressed", TERRACOTTA_CLAY), ("active", GRANITE)],
+            foreground=[("disabled", BORDER_COLOR)],
+        )
+        style.configure("Manual.TButton", background=SUNLIT_CLAY, foreground=GRANITE, padding=(10, 6), borderwidth=0)
+        style.map(
+            "Manual.TButton",
+            background=[("pressed", TERRACOTTA_CLAY), ("active", "#b88b47")],
+            foreground=[("active", GRANITE)],
+        )
+        style.configure("TNotebook", background=FLORAL_WHITE, borderwidth=0)
+        style.configure(
+            "TNotebook.Tab",
+            background=SURFACE_WHITE,
+            foreground=DUSTY_OLIVE,
+            padding=(12, 6),
+            font=("Georgia", 9),
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", TERRACOTTA_CLAY), ("active", SURFACE_WHITE)],
+            foreground=[("selected", FLORAL_WHITE), ("!selected", DUSTY_OLIVE)],
+            padding=[("selected", (18, 10)), ("!selected", (12, 6))],
+            font=[("selected", ("Georgia", 10, "bold")), ("!selected", ("Georgia", 9))],
+        )
+        style.configure(
+            "TEntry",
+            fieldbackground=SURFACE_WHITE,
+            foreground=GRANITE,
+            bordercolor=BORDER_COLOR,
+            lightcolor=SUNLIT_CLAY,
+            darkcolor=BORDER_COLOR,
+        )
+        style.configure(
+            "TCombobox",
+            fieldbackground=SURFACE_WHITE,
+            background=SURFACE_WHITE,
+            foreground=GRANITE,
+            bordercolor=BORDER_COLOR,
+            arrowcolor=GRANITE,
+        )
+        style.map("TCombobox", fieldbackground=[("readonly", SURFACE_WHITE)], foreground=[("readonly", GRANITE)])
+
+    def _load_logo(self, image_file: Path) -> tk.PhotoImage | None:
+        try:
+            return tk.PhotoImage(master=self, file=str(image_file))
+        except (OSError, tk.TclError):
+            return None
+
     def _build_form(self) -> None:
         self.start_frame = ttk.Frame(self, padding=24)
         self.start_frame.pack(fill="both", expand=True)
+        if self.logo_large:
+            ttk.Label(self.start_frame, image=self.logo_large).pack(pady=(0, 8))
+        ttk.Label(
+            self.start_frame,
+            text="Ex Libris the Brown Family",
+            style="StartTitle.TLabel",
+        ).pack(pady=(0, 8))
         ttk.Label(
             self.start_frame,
             text="What would you like to add to your library today?",
-            font=("TkDefaultFont", 12, "bold"),
-        ).pack(pady=(18, 20))
+            style="Prompt.TLabel",
+        ).pack(pady=(0, 20))
         choices = ttk.Frame(self.start_frame)
         choices.pack()
         ttk.Button(choices, text="Books", command=lambda: self._open_entry_app("book")).pack(
@@ -336,23 +429,31 @@ class LibraryManager(tk.Tk):
         ttk.Label(page, text=prompt).grid(row=0, column=0, sticky="w", padx=(0, 12), pady=6)
         identifier_entry = ttk.Entry(page)
         identifier_entry.grid(row=0, column=1, sticky="ew", pady=6)
-        identifier_entry.bind(
-            "<Return>", lambda _event, item_type=media_type: self._scan_identifier(item_type)
-        )
-        ttk.Button(
+        lookup_button = ttk.Button(
             page,
             text="Look up",
             command=lambda item_type=media_type: self._scan_identifier(item_type),
-        ).grid(row=0, column=2, padx=(8, 0), pady=6)
+        )
+        lookup_button.grid(row=0, column=2, padx=(8, 0), pady=6)
+
+        def invoke_lookup(_event=None):
+            lookup_button.invoke()
+            return "break"
+
+        identifier_entry.bind("<Return>", invoke_lookup)
+        if self.logo_small:
+            ttk.Label(page, image=self.logo_small).grid(row=0, column=3, padx=(12, 0), pady=2, sticky="e")
 
         status = tk.StringVar(value="Enter an ISBN and look it up." if media_type == "book" else "Enter a barcode and look it up.")
         manual_button = ttk.Button(
             page,
             text="Enter manually",
+            style="Manual.TButton",
             command=lambda item_type=media_type: self._show_manual_form(item_type),
         )
+        manual_button.grid(row=1, column=2, sticky="ew", pady=(0, 4))
         ttk.Label(page, textvariable=status, wraplength=680).grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=(12, 6)
+            row=2, column=0, columnspan=4, sticky="w", pady=(12, 6)
         )
 
         entries: dict[str, tk.Widget] = {"identifier": identifier_entry}
@@ -364,9 +465,42 @@ class LibraryManager(tk.Tk):
                 row=row, column=0, sticky="nw", padx=(0, 12), pady=5
             )
             if key in MULTILINE_FIELDS:
-                widget = tk.Text(details_frame, height=5, wrap="word", undo=True)
+                widget = tk.Text(
+                    details_frame,
+                    height=5,
+                    wrap="word",
+                    undo=True,
+                    background=SURFACE_WHITE,
+                    foreground=GRANITE,
+                    insertbackground=GRANITE,
+                    selectbackground=DUSTY_OLIVE,
+                    selectforeground=FLORAL_WHITE,
+                    relief="solid",
+                    borderwidth=1,
+                    highlightthickness=1,
+                    highlightbackground=BORDER_COLOR,
+                    highlightcolor=SUNLIT_CLAY,
+                )
                 widget.grid(row=row, column=1, sticky="nsew", pady=5)
                 details_frame.rowconfigure(row, weight=1)
+            elif key == "shelf":
+                shelf_controls = ttk.Frame(details_frame)
+                shelf_controls.grid(row=row, column=1, sticky="ew", pady=5)
+                shelf_controls.columnconfigure(0, weight=1)
+                widget = ttk.Combobox(
+                    shelf_controls,
+                    values=("", *(str(number) for number in range(1, 25))),
+                    state="readonly",
+                )
+                widget.grid(row=0, column=0, sticky="ew")
+                ttk.Button(
+                    shelf_controls,
+                    text="Reference Image for Shelf Numbering",
+                    command=self._show_shelf_reference,
+                ).grid(row=0, column=1, padx=(8, 0))
+            elif media_type == "vinyl" and key == "genre":
+                widget = ttk.Combobox(details_frame, values=VINYL_GENRES, state="readonly")
+                widget.grid(row=row, column=1, sticky="ew", pady=5)
             else:
                 widget = ttk.Entry(details_frame)
                 widget.grid(row=row, column=1, sticky="ew", pady=5)
@@ -397,7 +531,7 @@ class LibraryManager(tk.Tk):
         self.start_frame.pack_forget()
         self.notebook.pack(fill="both", expand=True)
         self.notebook.select(self.pages[media_type])
-        self.geometry("760x220")
+        self.geometry("760x260")
         self.forms[media_type]["identifier_entry"].focus_set()
 
     def _tab_changed(self, _event=None) -> None:
@@ -405,12 +539,32 @@ class LibraryManager(tk.Tk):
         self.active_type = "book" if selected == 0 else "vinyl"
         self.title("Personal Library — Add a Book" if self.active_type == "book" else "Personal Library — Add Vinyl")
         form = self.forms[self.active_type]
-        if form["details_frame"].winfo_manager():
-            self.geometry("760x760")
-        elif form["manual_button"].winfo_manager():
-            self.geometry("760x250")
-        else:
-            self.geometry("760x220")
+        self.geometry("760x760" if form["details_frame"].winfo_manager() else "760x260")
+
+    def _show_shelf_reference(self) -> None:
+        window = tk.Toplevel(self)
+        window.configure(background=FLORAL_WHITE)
+        window.title("Bookshelf Numbering Reference")
+        try:
+            image = tk.PhotoImage(master=window, file=str(SHELF_IMAGE_FILE))
+        except (OSError, tk.TclError) as error:
+            window.destroy()
+            messagebox.showerror("Reference image unavailable", str(error), parent=self)
+            return
+
+        scale = max(1, (image.width() + 999) // 1000, (image.height() + 699) // 700)
+        if scale > 1:
+            image = image.subsample(scale, scale)
+        image_label = ttk.Label(window, image=image)
+        image_label.image = image
+        image_label.pack(padx=8, pady=8)
+        window.resizable(False, False)
+        window.update_idletasks()
+        width = window.winfo_reqwidth()
+        height = window.winfo_reqheight()
+        x = max(0, (window.winfo_screenwidth() - width) // 2)
+        y = max(0, (window.winfo_screenheight() - height) // 2)
+        window.geometry(f"{width}x{height}+{x}+{y}")
 
     def _get_value(self, media_type: str, key: str) -> str:
         widget = self.forms[media_type]["entries"][key]
@@ -423,6 +577,8 @@ class LibraryManager(tk.Tk):
         if isinstance(widget, tk.Text):
             widget.delete("1.0", "end")
             widget.insert("1.0", value)
+        elif isinstance(widget, ttk.Combobox):
+            widget.set(value)
         else:
             widget.delete(0, "end")
             widget.insert(0, value)
@@ -431,23 +587,18 @@ class LibraryManager(tk.Tk):
         form = self.forms[media_type]
         if form["details_frame"].winfo_manager():
             form["details_frame"].grid_remove()
-        if form["manual_button"].winfo_manager():
-            form["manual_button"].grid_remove()
-        self.geometry("760x220")
+        self.geometry("760x260")
 
     def _show_details(self, media_type: str) -> None:
         form = self.forms[media_type]
-        if form["manual_button"].winfo_manager():
-            form["manual_button"].grid_remove()
-        form["details_frame"].grid(row=3, column=0, columnspan=3, sticky="nsew")
+        form["details_frame"].grid(row=3, column=0, columnspan=4, sticky="nsew")
         self.geometry("760x760")
 
     def _show_manual_option(self, media_type: str) -> None:
         form = self.forms[media_type]
         if form["details_frame"].winfo_manager():
             form["details_frame"].grid_remove()
-        form["manual_button"].grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        self.geometry("760x250")
+        self.geometry("760x260")
 
     def _show_manual_form(self, media_type: str) -> None:
         form = self.forms[media_type]
@@ -511,6 +662,7 @@ class LibraryManager(tk.Tk):
 
     def _choose_discogs_match(self, candidates: list[dict[str, str]]) -> str | None:
         dialog = tk.Toplevel(self)
+        dialog.configure(background=FLORAL_WHITE)
         dialog.title("Choose Discogs match")
         dialog.transient(self)
         dialog.resizable(True, True)
@@ -519,7 +671,16 @@ class LibraryManager(tk.Tk):
         content = ttk.Frame(dialog, padding=14)
         content.pack(fill="both", expand=True)
         ttk.Label(content, text="More than one release matched this barcode. Choose the correct one:").pack(anchor="w", pady=(0, 8))
-        listbox = tk.Listbox(content, height=10, exportselection=False)
+        listbox = tk.Listbox(
+            content,
+            height=10,
+            exportselection=False,
+            background=SURFACE_WHITE,
+            foreground=GRANITE,
+            selectbackground=DUSTY_OLIVE,
+            selectforeground=FLORAL_WHITE,
+            highlightcolor=SUNLIT_CLAY,
+        )
         listbox.pack(fill="both", expand=True)
         for candidate in candidates:
             details = [candidate["title"]]
@@ -589,6 +750,7 @@ class LibraryManager(tk.Tk):
     def _confirm_duplicate_identifier(self, media_type: str) -> bool:
         item_name = "book" if media_type == "book" else "vinyl record"
         dialog = tk.Toplevel(self)
+        dialog.configure(background=FLORAL_WHITE)
         dialog.title("Duplicate identifier")
         dialog.transient(self)
         dialog.resizable(False, False)
@@ -633,6 +795,10 @@ class LibraryManager(tk.Tk):
         if media_type == "book" and values["pages"] and not values["pages"].isdigit():
             messagebox.showerror("Invalid page length", "Page length must be a whole number or blank.", parent=self)
             return
+        if media_type == "vinyl" and values["genre"] not in VINYL_GENRES:
+            messagebox.showerror("Genre required", "Select a genre before adding the vinyl record.", parent=self)
+            form["entries"]["genre"].focus_set()
+            return
         try:
             duplicate = bool(values["identifier"]) and csv_contains_identifier(values["identifier"], media_type)
         except (csv.Error, OSError, ValueError) as error:
@@ -656,7 +822,9 @@ class LibraryManager(tk.Tk):
     def _save_success(self, media_type: str) -> None:
         self._clear_form(media_type)
         item_name = "Book" if media_type == "book" else "Vinyl"
-        self.forms[media_type]["status"].set(f"{item_name} added to {CSV_FILE.name}.")
+        self.forms[media_type]["status"].set(
+            f"{item_name} added to library. Remember to push changes to GitHub for the additions to be live online."
+        )
 
 
 if __name__ == "__main__":
