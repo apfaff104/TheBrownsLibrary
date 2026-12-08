@@ -47,6 +47,28 @@ button, a, select { cursor: pointer; }
 
 h1 { margin: 0 0 1.25rem; font-size: clamp(1.8rem, 4vw, 2.5rem); }
 
+.collection-tabs {
+  display: flex;
+  gap: .5rem;
+  margin: 0 0 1.25rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.collection-tab {
+  padding: .65rem 1rem;
+  color: var(--text-color);
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+}
+
+.collection-tab:hover { background: var(--surface-color); }
+.collection-tab.is-active {
+  color: var(--granite);
+  border-bottom-color: var(--terracotta-clay);
+  font-weight: 700;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

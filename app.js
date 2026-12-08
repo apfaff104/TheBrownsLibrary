@@ -1,6 +1,6 @@
 const CSV_URL = "Assets/thebrowns_library.csv";
 
-const fields = [
+const requiredFields = [
   ["title", "Book Title"],
   ["isbn", "ISBN"],
   ["cover", "Book cover image"],
@@ -10,6 +10,20 @@ const fields = [
   ["notes", "Notes"],
   ["tags", "Tags"],
 ];
+const bookSortOptions = [
+  ["title-asc", "Title (A–Z)"],
+  ["title-desc", "Title (Z–A)"],
+  ["shelf-asc", "Bookshelf"],
+  ["pages-desc", "Page length (longest)"],
+  ["pages-asc", "Page length (shortest)"],
+];
+const vinylSortOptions = [
+  ["title-asc", "Album (A–Z)"],
+  ["title-desc", "Album (Z–A)"],
+  ["artist-asc", "Artist"],
+  ["year-desc", "Year (newest)"],
+  ["year-asc", "Year (oldest)"],
+];
 
 const listView = document.querySelector("#library-view");
 const detailView = document.querySelector("#detail-view");
@@ -18,9 +32,12 @@ const searchInput = document.querySelector("#search-input");
 const sortSelect = document.querySelector("#sort-select");
 const statusMessage = document.querySelector("#status-message");
 const bookCount = document.querySelector("#book-count");
+const libraryHeading = document.querySelector("#library-heading");
+const collectionTabs = [...document.querySelectorAll("[data-collection]")];
 const bookDetail = document.querySelector("#book-detail");
 const backButton = document.querySelector("#back-button");
-let books = [];
+let items = [];
+let activeType = "book";
 
 function parseCsv(text) {
   const rows = [];
@@ -63,21 +80,45 @@ function normalizeHeader(value) {
   return value.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function readBooks(csv) {
+function readItems(csv) {
   const [headerRow, ...rows] = parseCsv(csv);
   if (!headerRow) throw new Error("The CSV is empty or has no header row.");
   const indexes = new Map(headerRow.map((header, index) => [normalizeHeader(header), index]));
-  const missing = fields.filter(([, label]) => !indexes.has(normalizeHeader(label)));
+  const missing = requiredFields.filter(([, label]) => !indexes.has(normalizeHeader(label)));
   if (missing.length) throw new Error(`Missing CSV columns: ${missing.map(([, label]) => label).join(", ")}`);
-  return rows.map((row) => Object.fromEntries(fields.map(([key, label]) => [key, (row[indexes.get(normalizeHeader(label))] || "").trim()])))
-    .filter((book) => book.title);
+
+  const value = (row, header) => {
+    const index = indexes.get(normalizeHeader(header));
+    return index === undefined ? "" : (row[index] || "").trim();
+  };
+  return rows.map((row) => {
+    const type = value(row, "Type").toLowerCase() === "vinyl" ? "vinyl" : "book";
+    return {
+      type,
+      title: value(row, "Book Title"),
+      isbn: value(row, "ISBN"),
+      cover: type === "vinyl" ? value(row, "Vinyl cover image") || value(row, "Book cover image") : value(row, "Book cover image"),
+      pages: value(row, "page length"),
+      shelf: value(row, "Bookshelf"),
+      summary: value(row, "Summary"),
+      notes: value(row, "Notes"),
+      tags: value(row, "Tags"),
+      artist: value(row, "Artist"),
+      year: value(row, "Year"),
+      label: value(row, "Label"),
+      format: value(row, "Format"),
+      genre: value(row, "Genre"),
+      discogsUrl: value(row, "Discogs URL"),
+    };
+  }).filter((item) => item.title);
 }
 
-function bookIndexFromUrl() {
-  const value = new URLSearchParams(window.location.search).get("book");
+function itemIndexFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const value = params.get("item") ?? params.get("book");
   if (value === null || !/^\d+$/.test(value)) return null;
   const index = Number(value);
-  return Number.isSafeInteger(index) && index < books.length ? index : null;
+  return Number.isSafeInteger(index) && index < items.length ? index : null;
 }
 
 function makeImage(src, className, title) {
@@ -93,39 +134,56 @@ function makeImage(src, className, title) {
 
 function renderList() {
   const query = searchInput.value.trim().toLocaleLowerCase();
-  const searchableFields = ["title", "isbn", "shelf", "summary", "notes", "tags"];
-  const filtered = books.map((book, index) => ({ book, index })).filter(({ book }) =>
-    searchableFields.some((key) => book[key].toLocaleLowerCase().includes(query)));
+  const searchableFields = activeType === "vinyl"
+    ? ["title", "isbn", "artist", "year", "label", "format", "genre", "shelf", "notes", "tags"]
+    : ["title", "isbn", "shelf", "summary", "notes", "tags"];
+  const collection = items.map((item, index) => ({ item, index })).filter(({ item }) => item.type === activeType);
+  const filtered = collection.filter(({ item }) =>
+    searchableFields.some((key) => item[key].toLocaleLowerCase().includes(query)));
 
   const sortBy = sortSelect.value;
   filtered.sort((left, right) => {
     if (sortBy.startsWith("title")) {
-      const result = left.book.title.localeCompare(right.book.title, undefined, { sensitivity: "base" });
+      const result = left.item.title.localeCompare(right.item.title, undefined, { sensitivity: "base" });
       return sortBy === "title-desc" ? -result : result;
     }
-    if (sortBy.startsWith("shelf")) return left.book.shelf.localeCompare(right.book.shelf, undefined, { numeric: true, sensitivity: "base" });
-    const difference = (Number(left.book.pages) || 0) - (Number(right.book.pages) || 0);
+    if (sortBy === "artist-asc") {
+      return left.item.artist.localeCompare(right.item.artist, undefined, { sensitivity: "base" });
+    }
+    if (sortBy.startsWith("year")) {
+      const difference = (Number(left.item.year) || 0) - (Number(right.item.year) || 0);
+      return sortBy === "year-desc" ? -difference : difference;
+    }
+    if (sortBy.startsWith("shelf")) return left.item.shelf.localeCompare(right.item.shelf, undefined, { numeric: true, sensitivity: "base" });
+    const difference = (Number(left.item.pages) || 0) - (Number(right.item.pages) || 0);
     return sortBy === "pages-desc" ? -difference : difference;
   });
 
   list.replaceChildren();
-  for (const { book, index } of filtered) {
-    const item = document.createElement("li");
-    item.className = "book-card";
+  for (const { item: libraryItem, index } of filtered) {
+    const card = document.createElement("li");
+    card.className = "book-card";
     const link = document.createElement("a");
     link.className = "book-link";
-    link.href = `?book=${index}`;
-    link.dataset.bookIndex = String(index);
-    link.append(makeImage(book.cover, "book-cover", book.title));
+    link.href = `?item=${index}`;
+    link.dataset.itemIndex = String(index);
+    link.append(makeImage(libraryItem.cover, "book-cover", libraryItem.title));
     const title = document.createElement("span");
     title.className = "book-title";
-    title.textContent = book.title;
+    title.textContent = activeType === "vinyl" && libraryItem.artist
+      ? `${libraryItem.artist} — ${libraryItem.title}`
+      : libraryItem.title;
     link.append(title);
-    item.append(link);
-    list.append(item);
+    card.append(link);
+    list.append(card);
   }
-  statusMessage.textContent = filtered.length ? `Showing ${filtered.length} of ${books.length} books.` : "No books match your search.";
-  bookCount.textContent = `${books.length} ${books.length === 1 ? "book" : "books"}`;
+
+  const name = activeType === "vinyl" ? "vinyl record" : "book";
+  const totalLabel = `${collection.length} ${name}${collection.length === 1 ? "" : "s"}`;
+  statusMessage.textContent = filtered.length
+    ? `Showing ${filtered.length} of ${totalLabel}.`
+    : `No ${activeType === "vinyl" ? "vinyl records" : "books"} match your search.`;
+  bookCount.textContent = totalLabel;
 }
 
 function addDetailField(container, label, value) {
@@ -142,30 +200,87 @@ function addDetailField(container, label, value) {
 }
 
 function renderDetail(index) {
-  const book = books[index];
-  if (!book) return false;
-  const cover = makeImage(book.cover, "detail-cover", book.title);
+  const item = items[index];
+  if (!item) return false;
+  const cover = makeImage(item.cover, "detail-cover", item.title);
   const copy = document.createElement("div");
+  copy.className = "detail-copy";
   const title = document.createElement("h1");
-  title.textContent = book.title;
+  title.textContent = item.title;
   copy.append(title);
-  addDetailField(copy, "ISBN", book.isbn);
-  addDetailField(copy, "Page length", book.pages);
-  addDetailField(copy, "Bookshelf", book.shelf);
-  addDetailField(copy, "Summary", book.summary);
-  addDetailField(copy, "Notes", book.notes);
-  addDetailField(copy, "Tags", book.tags);
+
+  if (item.type === "vinyl") {
+    addDetailField(copy, "Artist", item.artist);
+    addDetailField(copy, "Year", item.year);
+    addDetailField(copy, "Label", item.label);
+    addDetailField(copy, "Format", item.format);
+    addDetailField(copy, "Genre", item.genre);
+    addDetailField(copy, "Barcode / UPC", item.isbn);
+    addDetailField(copy, "Bookshelf", item.shelf);
+    addDetailField(copy, "Notes", item.notes);
+    addDetailField(copy, "Tags", item.tags);
+    if (item.discogsUrl) {
+      const link = document.createElement("a");
+      link.href = item.discogsUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "View on Discogs";
+      copy.append(link);
+    }
+  } else {
+    addDetailField(copy, "ISBN", item.isbn);
+    addDetailField(copy, "Page length", item.pages);
+    addDetailField(copy, "Bookshelf", item.shelf);
+    addDetailField(copy, "Summary", item.summary);
+    addDetailField(copy, "Notes", item.notes);
+    addDetailField(copy, "Tags", item.tags);
+  }
+
   bookDetail.replaceChildren(cover, copy);
   listView.hidden = true;
   detailView.hidden = false;
-  document.title = `${book.title} · My Library`;
+  document.title = `${item.title} · My Library`;
   window.scrollTo(0, 0);
   return true;
 }
 
+function setCollection(type) {
+  activeType = type === "vinyl" ? "vinyl" : "book";
+  for (const tab of collectionTabs) {
+    const selected = tab.dataset.collection === activeType;
+    tab.classList.toggle("is-active", selected);
+    tab.setAttribute("aria-pressed", String(selected));
+  }
+  libraryHeading.textContent = activeType === "vinyl" ? "Vinyl records" : "Books";
+
+  const options = activeType === "vinyl" ? vinylSortOptions : bookSortOptions;
+  const previousValue = sortSelect.value;
+  sortSelect.replaceChildren(...options.map(([value, label]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }));
+  sortSelect.value = options.some(([value]) => value === previousValue) ? previousValue : options[0][0];
+}
+
+function changeCollection(type) {
+  setCollection(type);
+  if (!detailView.hidden) {
+    window.history.replaceState({}, "", window.location.pathname);
+    detailView.hidden = true;
+  }
+  listView.hidden = false;
+  document.title = "My Library";
+  renderList();
+}
+
 function syncRoute() {
-  const index = bookIndexFromUrl();
-  if (index !== null && renderDetail(index)) return;
+  const index = itemIndexFromUrl();
+  if (index !== null) {
+    setCollection(items[index].type);
+    if (renderDetail(index)) return;
+  }
   detailView.hidden = true;
   listView.hidden = false;
   document.title = "My Library";
@@ -173,12 +288,15 @@ function syncRoute() {
 }
 
 list.addEventListener("click", (event) => {
-  const link = event.target.closest("a[data-book-index]");
+  const link = event.target.closest("a[data-item-index]");
   if (!link) return;
   event.preventDefault();
   window.history.pushState({ libraryDetail: true }, "", link.href);
   syncRoute();
 });
+for (const tab of collectionTabs) {
+  tab.addEventListener("click", () => changeCollection(tab.dataset.collection));
+}
 searchInput.addEventListener("input", renderList);
 sortSelect.addEventListener("change", renderList);
 backButton.addEventListener("click", () => {
@@ -190,12 +308,13 @@ backButton.addEventListener("click", () => {
   }
 });
 window.addEventListener("popstate", syncRoute);
+setCollection("book");
 
 async function loadLibrary() {
   try {
     const response = await fetch(CSV_URL, { cache: "no-store" });
     if (!response.ok) throw new Error(`CSV request returned HTTP ${response.status}.`);
-    books = readBooks(await response.text());
+    items = readItems(await response.text());
     syncRoute();
   } catch (error) {
     console.error(error);

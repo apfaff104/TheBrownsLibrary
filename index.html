@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Search and browse the books in my personal library.">
+  <meta name="description" content="Search and browse the books and vinyl records in my personal library.">
   <title>My Library</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
@@ -16,11 +16,15 @@
 
   <main id="app" class="page-content">
     <section id="library-view" aria-labelledby="library-heading">
-      <h1 id="library-heading">The collection</h1>
+      <h1 id="library-heading">Books</h1>
+      <div class="collection-tabs" role="group" aria-label="Collection type">
+        <button class="collection-tab is-active" type="button" data-collection="book" aria-pressed="true">Books</button>
+        <button class="collection-tab" type="button" data-collection="vinyl" aria-pressed="false">Vinyls</button>
+      </div>
       <div class="toolbar">
         <label class="search-control" for="search-input">
           <span>Search</span>
-          <input id="search-input" type="search" placeholder="Title, ISBN, shelf, tags…" autocomplete="off">
+          <input id="search-input" type="search" placeholder="Title, ISBN or barcode, artist, tags…" autocomplete="off">
         </label>
         <label class="sort-control" for="sort-select">
           <span>Sort by</span>
@@ -33,8 +37,8 @@
           </select>
         </label>
       </div>
-      <p id="status-message" class="status-message" role="status">Loading books…</p>
-      <ul id="book-list" class="book-list" aria-label="Books"></ul>
+      <p id="status-message" class="status-message" role="status">Loading library…</p>
+      <ul id="book-list" class="book-list" aria-label="Library items"></ul>
     </section>
 
     <section id="detail-view" aria-live="polite" hidden>

@@ -1,45 +1,55 @@
 # The Browns Library
 
-A static GitHub Pages catalogue backed by [`Assets/thebrowns_library.csv`](./Assets/thebrowns_library.csv), plus a small desktop ISBN-entry tool that appends books to the same file.
+A static GitHub Pages catalogue backed by [`Assets/thebrowns_library.csv`](./Assets/thebrowns_library.csv), plus a desktop app for adding books and vinyl records to the same file.
 
-> **Public data:** GitHub Pages serves this catalogue publicly. The website displays the CSV's book information—including Notes—to anyone who can access the site. Do not put private or sensitive information in the CSV.
+> **Public data:** GitHub Pages serves this catalogue publicly. The website displays the CSV's book and vinyl information—including Notes—to anyone who can access the site. Do not put private or sensitive information in the CSV.
 
 ## Catalogue CSV
 
-The website and desktop app use [`Assets/thebrowns_library.csv`](./Assets/thebrowns_library.csv). Its first row must contain these columns (capitalization and column order are flexible):
+The website and desktop app use [`Assets/thebrowns_library.csv`](./Assets/thebrowns_library.csv). Its first row contains the original book columns plus a `Type` column and vinyl metadata columns. Column capitalization and order are flexible.
 
-- `Book Title`
-- `ISBN`
+- `Type` (`Book` or `Vinyl`)
+- `Book Title` (for vinyl rows, the album title)
+- `ISBN` (for vinyl rows, the scanned barcode / UPC)
 - `Book cover image`
 - `page length`
 - `Bookshelf`
 - `Summary`
 - `Notes`
 - `Tags`
+- `Artist`
+- `Year`
+- `Label`
+- `Format`
+- `Genre`
+- `Discogs URL`
+- `Vinyl cover image`
 
 Keep the header row intact. The CSV can be edited directly with a CSV editor or text editor. The website reads the local asset file when deployed; changes to the CSV must be published along with the website.
 
-## Run the desktop ISBN entry app
+## Run the desktop library entry app
 
-The app initially shows only the ISBN lookup. Scan or type an ISBN and press Enter (most scanners can be configured to send Enter after each scan). When Google Books recognizes it, the book fields appear filled in for review. If it is not found or lookup fails, choose **Enter manually** to show the fields and enter the details yourself.
+When opened, the app asks whether you want to add **Books** or **Vinyls**. The entry screen has tabs so you can switch between the two types. Books are looked up by ISBN through Google Books; vinyl records are searched by barcode / UPC through Discogs. If a barcode has multiple Discogs matches, choose the correct release. If no match is found or the lookup fails, choose **Enter manually**.
 
 1. Install Python 3.10 or newer. The app uses only Python's standard library; no packages need to be installed.
 2. Create a Google Books API key in Google Cloud Console, enable the Google Books API for that project, and restrict the key to that API.
-3. Save the key in `desktop_app/credentials.json` using this format (the file is gitignored):
+3. Generate a Discogs personal access token from your Discogs developer settings.
+4. Save both credentials in `desktop_app/credentials.json` (the file is gitignored). Add the Discogs token without removing your Google Books key:
 
    ```json
    {
-     "google_books_api_key": "YOUR_API_KEY"
+     "google_books_api_key": "YOUR_GOOGLE_BOOKS_API_KEY",
+     "discogs_user_token": "YOUR_DISCOGS_PERSONAL_ACCESS_TOKEN"
    }
    ```
 
-4. Run the app from the repository root:
+5. Run the app from the repository root:
 
    ```powershell
    python desktop_app/library_manager.py
    ```
 
-The app reads the key when looking up an ISBN, then appends a row containing all eight columns to `Assets/thebrowns_library.csv`. It writes the header row automatically if the CSV is empty or does not yet exist. Before saving, it checks the CSV for the ISBN and asks you to confirm if that ISBN is already present.
+The app adds `Type` and vinyl metadata columns to the CSV while retaining the original book columns and data. Vinyl rows store the album title in `Book Title` and barcode / UPC in `ISBN`. Before saving, the app checks for a duplicate identifier of the same type and asks you to confirm.
 
 ## Publish with GitHub Pages
 
@@ -47,4 +57,4 @@ The app reads the key when looking up an ISBN, then appends a row containing all
 2. In the repository's **Settings → Pages**, choose **Deploy from a branch**, select the `main` branch and `/ (root)`, then save.
 3. Wait for the Pages deployment. The site is served from `index.html` and reads `Assets/thebrowns_library.csv` directly in the visitor's browser.
 
-The website supports text search across title, ISBN, bookshelf, summary, notes, and tags; sorting by title, bookshelf, or page length; and a detail view for each book. Browser Back and the detail view's Back button return to the list.
+The website has separate **Books** and **Vinyls** tabs. It supports search, type-specific sorting, and an item detail view; vinyl details include artist, year, label, format, genre, and a link to Discogs. Browser Back and the detail view's Back button return to the list.

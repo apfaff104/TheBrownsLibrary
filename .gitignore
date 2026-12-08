@@ -1,4 +1,4 @@
-# Legacy local credentials and tokens
+# Local API credentials and legacy tokens
 desktop_app/credentials.json
 desktop_app/token.json
 
