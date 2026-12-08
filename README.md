@@ -1,12 +1,12 @@
 # The Browns Library
 
-A static GitHub Pages catalogue backed by a Google Sheet, plus a small desktop ISBN-entry tool.
+A static GitHub Pages catalogue backed by [`Assets/thebrowns_library.csv`](./Assets/thebrowns_library.csv), plus a small desktop ISBN-entry tool that appends books to the same file.
 
-> **Public data:** GitHub Pages serves this catalogue publicly. The page downloads the sheet as CSV, so every displayed field—including Notes—is visible to anyone who can access the site. The sheet must allow public viewing for the website to load. Do not put private or sensitive information in the sheet.
+> **Public data:** GitHub Pages serves this catalogue publicly. The website displays the CSV's book information—including Notes—to anyone who can access the site. Do not put private or sensitive information in the CSV.
 
-## Google Sheet setup
+## Catalogue CSV
 
-The site and desktop app use spreadsheet ID `1AinpoXGAt-2ZWYnpDLcWpbaEbFtZJZSzcl99RfH_eL8`. The first worksheet must have these headers (capitalization is flexible):
+The website and desktop app use [`Assets/thebrowns_library.csv`](./Assets/thebrowns_library.csv). Its first row must contain these columns (capitalization and column order are flexible):
 
 - `Book Title`
 - `ISBN`
@@ -17,37 +17,34 @@ The site and desktop app use spreadsheet ID `1AinpoXGAt-2ZWYnpDLcWpbaEbFtZJZSzcl
 - `Notes`
 - `Tags`
 
-To make the catalogue readable by the public site, set the spreadsheet's General access to **Anyone with the link — Viewer**. In [app.js](./app.js), set `SHEET_GID` to the numeric `gid` from the URL of the worksheet to display (the default is `0`). Keep the header row in the worksheet.
+Keep the header row intact. The CSV can be edited directly with a CSV editor or text editor. The website reads the local asset file when deployed; changes to the CSV must be published along with the website.
 
 ## Run the desktop ISBN entry app
 
-The scanner works as a keyboard input device: click/focus the ISBN field, scan, then press Enter (most scanners can be configured to send Enter after each scan). You can also type an ISBN. Google Books fills the available title, cover URL, page count, and description; verify and edit them, and enter the bookshelf, notes, and tags before saving. If no exact ISBN match is found, enter the details manually.
+The app initially shows only the ISBN lookup. Scan or type an ISBN and press Enter (most scanners can be configured to send Enter after each scan). When Google Books recognizes it, the book fields appear filled in for review. If it is not found or lookup fails, choose **Enter manually** to show the fields and enter the details yourself.
 
-1. Install Python 3.10 or newer.
-2. From the repository root, create a virtual environment and install dependencies:
+1. Install Python 3.10 or newer. The app uses only Python's standard library; no packages need to be installed.
+2. Create a Google Books API key in Google Cloud Console, enable the Google Books API for that project, and restrict the key to that API.
+3. Save the key in `desktop_app/credentials.json` using this format (the file is gitignored):
 
-   ```powershell
-   py -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
+   ```json
+   {
+     "google_books_api_key": "YOUR_API_KEY"
+   }
    ```
 
-3. In Google Cloud Console, create a project, enable the **Google Sheets API**, and create an OAuth client ID with application type **Desktop app**. Download its JSON file to `desktop_app/credentials.json` (do not commit it; it is gitignored).
-4. Share the spreadsheet with the Google account you will use in the OAuth sign-in flow, with Editor access.
-5. Run the app from the repository root:
+4. Run the app from the repository root:
 
    ```powershell
    python desktop_app/library_manager.py
    ```
 
-   The first run opens a browser for Google authorization. The refresh token is stored locally in `desktop_app/token.json`, which is also gitignored.
-
-The app appends rows to the first worksheet and maps values by header name, so the column order can vary. If headers are missing, it reports which ones need adding. Keep `credentials.json` and `token.json` private.
+The app reads the key when looking up an ISBN, then appends a row containing all eight columns to `Assets/thebrowns_library.csv`. It writes the header row automatically if the CSV is empty or does not yet exist. Before saving, it checks the CSV for the ISBN and asks you to confirm if that ISBN is already present.
 
 ## Publish with GitHub Pages
 
 1. Push the repository to GitHub.
 2. In the repository's **Settings → Pages**, choose **Deploy from a branch**, select the `main` branch and `/ (root)`, then save.
-3. Wait for the Pages deployment. The site is served from `index.html` and reads the Google Sheet directly in the visitor's browser.
+3. Wait for the Pages deployment. The site is served from `index.html` and reads `Assets/thebrowns_library.csv` directly in the visitor's browser.
 
 The website supports text search across title, ISBN, bookshelf, summary, notes, and tags; sorting by title, bookshelf, or page length; and a detail view for each book. Browser Back and the detail view's Back button return to the list.

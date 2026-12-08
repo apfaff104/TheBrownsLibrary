@@ -1,6 +1,4 @@
-const SHEET_ID = "1AinpoXGAt-2ZWYnpDLcWpbaEbFtZJZSzcl99RfH_eL8";
-const SHEET_GID = "0";
-const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${SHEET_GID}`;
+const CSV_URL = "Assets/thebrowns_library.csv";
 
 const fields = [
   ["title", "Book Title"],
@@ -67,10 +65,10 @@ function normalizeHeader(value) {
 
 function readBooks(csv) {
   const [headerRow, ...rows] = parseCsv(csv);
-  if (!headerRow) throw new Error("The sheet is empty or has no header row.");
+  if (!headerRow) throw new Error("The CSV is empty or has no header row.");
   const indexes = new Map(headerRow.map((header, index) => [normalizeHeader(header), index]));
   const missing = fields.filter(([, label]) => !indexes.has(normalizeHeader(label)));
-  if (missing.length) throw new Error(`Missing sheet columns: ${missing.map(([, label]) => label).join(", ")}`);
+  if (missing.length) throw new Error(`Missing CSV columns: ${missing.map(([, label]) => label).join(", ")}`);
   return rows.map((row) => Object.fromEntries(fields.map(([key, label]) => [key, (row[indexes.get(normalizeHeader(label))] || "").trim()])))
     .filter((book) => book.title);
 }
@@ -196,13 +194,13 @@ window.addEventListener("popstate", syncRoute);
 async function loadLibrary() {
   try {
     const response = await fetch(CSV_URL, { cache: "no-store" });
-    if (!response.ok) throw new Error(`Google Sheets returned HTTP ${response.status}.`);
+    if (!response.ok) throw new Error(`CSV request returned HTTP ${response.status}.`);
     books = readBooks(await response.text());
     syncRoute();
   } catch (error) {
     console.error(error);
     bookCount.textContent = "Library unavailable";
-    statusMessage.textContent = `Couldn't load the library. ${error.message} Check that the sheet is shared for public viewing and that its first tab has the expected headers.`;
+    statusMessage.textContent = `Couldn't load the library. ${error.message} Check that Assets/thebrowns_library.csv exists and has the expected headers.`;
   }
 }
 

@@ -1,4 +1,4 @@
-# Local Google OAuth credentials and tokens
+# Legacy local credentials and tokens
 desktop_app/credentials.json
 desktop_app/token.json
 
