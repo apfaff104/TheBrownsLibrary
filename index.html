@@ -59,6 +59,19 @@
       <button id="back-button" class="back-button" type="button">← Back to library</button>
       <article id="book-detail" class="book-detail"></article>
     </section>
+
+    <section id="request-view" aria-labelledby="request-heading" hidden>
+      <button id="request-back-button" class="back-button" type="button">← Back to item</button>
+      <h1 id="request-heading">Request to Borrow</h1>
+      <p id="request-item-description"></p>
+      <form id="borrow-request-form" class="borrow-request-form">
+        <label for="request-name">Your Name</label>
+        <input id="request-name" name="name" type="text" autocomplete="name" required>
+        <label for="request-email">Contact Email</label>
+        <input id="request-email" name="email" type="email" autocomplete="email" required>
+        <button class="request-submit-button" type="submit">Draft an Email Request</button>
+      </form>
+    </section>
   </main>
   <div class="site-mark" aria-hidden="true">
     <img src="Assets/ex%20libris%20stamp_green.png" alt="">

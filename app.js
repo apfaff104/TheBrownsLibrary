@@ -38,6 +38,12 @@ const libraryHeading = document.querySelector("#library-heading");
 const collectionTabs = [...document.querySelectorAll("[data-collection]")];
 const bookDetail = document.querySelector("#book-detail");
 const backButton = document.querySelector("#back-button");
+const requestView = document.querySelector("#request-view");
+const requestBackButton = document.querySelector("#request-back-button");
+const requestItemDescription = document.querySelector("#request-item-description");
+const borrowRequestForm = document.querySelector("#borrow-request-form");
+const requestNameInput = document.querySelector("#request-name");
+const requestEmailInput = document.querySelector("#request-email");
 const passwordGate = document.querySelector("#password-gate");
 const passwordForm = document.querySelector("#password-form");
 const passwordInput = document.querySelector("#password-input");
@@ -45,6 +51,7 @@ const passwordError = document.querySelector("#password-error");
 const librarySite = document.querySelector("#library-site");
 let items = [];
 let activeType = "book";
+let currentRequestIndex = null;
 
 function parseCsv(text) {
   const rows = [];
@@ -116,6 +123,8 @@ function readItems(csv) {
       format: value(row, "Format"),
       genre: value(row, "Genre"),
       discogsUrl: value(row, "Discogs URL"),
+      checkoutPerson: value(row, "checkout_person"),
+      checkoutDate: value(row, "checkout_date"),
     };
   }).filter((item) => item.title);
 }
@@ -123,6 +132,13 @@ function readItems(csv) {
 function itemIndexFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const value = params.get("item") ?? params.get("book");
+  if (value === null || !/^\d+$/.test(value)) return null;
+  const index = Number(value);
+  return Number.isSafeInteger(index) && index < items.length ? index : null;
+}
+
+function requestIndexFromUrl() {
+  const value = new URLSearchParams(window.location.search).get("request");
   if (value === null || !/^\d+$/.test(value)) return null;
   const index = Number(value);
   return Number.isSafeInteger(index) && index < items.length ? index : null;
@@ -137,6 +153,25 @@ function makeImage(src, className, title) {
   image.addEventListener("error", () => { image.hidden = true; }, { once: true });
   if (!src) image.hidden = true;
   return image;
+}
+
+function isItemCheckedOut(item) {
+  return Boolean(item.checkoutPerson || item.checkoutDate);
+}
+
+function makeBorrowRequestButton(index) {
+  const panel = document.createElement("div");
+  panel.className = "borrow-request-panel";
+  const button = document.createElement("button");
+  button.className = "request-borrow-button";
+  button.type = "button";
+  button.textContent = "Request to Borrow";
+  button.addEventListener("click", () => {
+    window.history.pushState({ libraryRequest: true }, "", `?request=${index}`);
+    syncRoute();
+  });
+  panel.append(button);
+  return panel;
 }
 
 function renderList() {
@@ -174,7 +209,19 @@ function renderList() {
     link.className = "book-link";
     link.href = `?item=${index}`;
     link.dataset.itemIndex = String(index);
-    link.append(makeImage(libraryItem.cover, "book-cover", libraryItem.title));
+    const coverFrame = document.createElement("span");
+    coverFrame.className = "book-cover-frame";
+    coverFrame.append(makeImage(libraryItem.cover, "book-cover", libraryItem.title));
+    if (libraryItem.type === "book" && isItemCheckedOut(libraryItem)) {
+      const checkoutBanner = document.createElement("img");
+      checkoutBanner.className = "checkout-banner";
+      checkoutBanner.src = "Assets/checkedout.png";
+      checkoutBanner.alt = "Checked out";
+      checkoutBanner.loading = "lazy";
+      checkoutBanner.addEventListener("error", () => { checkoutBanner.hidden = true; }, { once: true });
+      coverFrame.append(checkoutBanner);
+    }
+    link.append(coverFrame);
     const title = document.createElement("span");
     title.className = "book-title";
     title.textContent = activeType === "vinyl" && libraryItem.artist
@@ -204,6 +251,20 @@ function addDetailField(container, label, value) {
   content.textContent = value;
   field.append(name, content);
   container.append(field);
+}
+
+function makeCheckoutStatus(item) {
+  const panel = document.createElement("aside");
+  panel.className = "checkout-status-panel";
+  panel.setAttribute("aria-label", "Checkout status");
+  const banner = document.createElement("img");
+  banner.className = "checkout-status-banner";
+  banner.src = "Assets/checkedout.png";
+  banner.alt = "Checked out";
+  panel.append(banner);
+  addDetailField(panel, "Checked-out by:", item.checkoutPerson);
+  addDetailField(panel, "On:", item.checkoutDate);
+  return panel;
 }
 
 function renderDetail(index) {
@@ -243,11 +304,38 @@ function renderDetail(index) {
     addDetailField(copy, "Tags", item.tags);
   }
 
-  bookDetail.replaceChildren(cover, copy);
+  const coverColumn = document.createElement("div");
+  coverColumn.className = "detail-cover-column";
+  coverColumn.append(cover);
+  if (isItemCheckedOut(item)) {
+    if (item.type === "book") coverColumn.append(makeCheckoutStatus(item));
+  } else {
+    coverColumn.append(makeBorrowRequestButton(index));
+  }
+  const detailContent = [coverColumn, copy];
+  bookDetail.replaceChildren(...detailContent);
+  currentRequestIndex = null;
   listView.hidden = true;
+  requestView.hidden = true;
   detailView.hidden = false;
   document.title = `${item.title} · ${SITE_NAME}`;
   window.scrollTo(0, 0);
+  return true;
+}
+
+function renderRequest(index) {
+  const item = items[index];
+  if (!item || isItemCheckedOut(item)) return false;
+  currentRequestIndex = index;
+  requestItemDescription.textContent = `${item.type === "vinyl" ? "Vinyl" : "Book"}: ${item.title} — Identifier: ${item.isbn || "Not available"}`;
+  requestNameInput.value = "";
+  requestEmailInput.value = "";
+  listView.hidden = true;
+  detailView.hidden = true;
+  requestView.hidden = false;
+  document.title = `Request to Borrow · ${SITE_NAME}`;
+  window.scrollTo(0, 0);
+  requestNameInput.focus();
   return true;
 }
 
@@ -273,9 +361,11 @@ function setCollection(type) {
 
 function changeCollection(type) {
   setCollection(type);
-  if (!detailView.hidden) {
+  if (!detailView.hidden || !requestView.hidden) {
     window.history.replaceState({}, "", window.location.pathname);
     detailView.hidden = true;
+    requestView.hidden = true;
+    currentRequestIndex = null;
   }
   listView.hidden = false;
   document.title = SITE_NAME;
@@ -283,12 +373,21 @@ function changeCollection(type) {
 }
 
 function syncRoute() {
+  const requestIndex = requestIndexFromUrl();
+  if (requestIndex !== null) {
+    setCollection(items[requestIndex].type);
+    if (renderRequest(requestIndex)) return;
+    if (renderDetail(requestIndex)) return;
+  }
+
   const index = itemIndexFromUrl();
   if (index !== null) {
     setCollection(items[index].type);
     if (renderDetail(index)) return;
   }
+  currentRequestIndex = null;
   detailView.hidden = true;
+  requestView.hidden = true;
   listView.hidden = false;
   document.title = SITE_NAME;
   renderList();
@@ -313,6 +412,36 @@ backButton.addEventListener("click", () => {
     window.history.replaceState({}, "", window.location.pathname);
     syncRoute();
   }
+});
+requestBackButton.addEventListener("click", () => {
+  if (window.history.state?.libraryRequest) {
+    window.history.back();
+  } else if (currentRequestIndex !== null) {
+    window.history.replaceState({ libraryDetail: true }, "", `?item=${currentRequestIndex}`);
+    syncRoute();
+  }
+});
+function makeBorrowRequestMailto(item, name, email) {
+  const subject = `Request for library borrow: ${item.title}`;
+  const body = [
+    `Book/Vinyl title: ${item.title}`,
+    `Identifier number: ${item.isbn || "Not available"}`,
+    `Person requesting to borrow: ${name}`,
+    `Contact email: ${email}`,
+  ].join("\n");
+  return `mailto:philip.andrea.brown@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+borrowRequestForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const item = items[currentRequestIndex];
+  if (!item || isItemCheckedOut(item)) {
+    syncRoute();
+    return;
+  }
+
+  const name = requestNameInput.value.trim();
+  const email = requestEmailInput.value.trim();
+  window.location.href = makeBorrowRequestMailto(item, name, email);
 });
 window.addEventListener("popstate", syncRoute);
 setCollection("book");

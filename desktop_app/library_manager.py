@@ -7,6 +7,7 @@ import json
 import re
 import threading
 import tkinter as tk
+from datetime import date
 from pathlib import Path
 from tkinter import messagebox, ttk
 from urllib.error import HTTPError, URLError
@@ -79,6 +80,18 @@ CSV_HEADERS = ["Type"] + [label for _key, label in FIELDS] + [
     "Genre",
     "Discogs URL",
     "Vinyl cover image",
+    "checkout_person",
+    "checkout_date",
+]
+CHECKOUT_CSV_FILE = APP_DIRECTORY.parent / "Assets" / "checkout_in_brownslibrary.csv"
+CHECKOUT_HEADERS = [
+    "Action",
+    "ISBN/UPC",
+    "Title",
+    "Checkout Date",
+    "Checkin Date",
+    "Name of Person Checking Out",
+    "Contact Email",
 ]
 
 
@@ -88,6 +101,249 @@ def normalize_header(value: str) -> str:
 
 def clean_isbn(value: str) -> str:
     return re.sub(r"[\s-]", "", value).upper()
+
+
+def normalize_item_identifier(value: str, item_type: str) -> str:
+    identifier = clean_isbn(value)
+    if not identifier:
+        return ""
+    pattern = r"(?:\d{10}|\d{13}|\d{9}X)" if item_type == "book" else r"\d{8,14}"
+    if not re.fullmatch(pattern, identifier):
+        description = "a full 10- or 13-character ISBN" if item_type == "book" else "an 8- to 14-digit UPC"
+        raise ValueError(f"Enter {description}; scientific notation is not accepted.")
+    return identifier
+
+
+def _csv_row_has_data(row: dict) -> bool:
+    for value in row.values():
+        values = value if isinstance(value, list) else [value]
+        if any(item is not None and str(item).strip() for item in values):
+            return True
+    return False
+
+
+def _normalize_csv_row(row: dict, headers: list[str]) -> dict[str, str]:
+    normalized_values = {
+        normalize_header(key): value or ""
+        for key, value in row.items()
+        if isinstance(key, str)
+    }
+    return {
+        header: normalized_values.get(normalize_header(header), "")
+        for header in headers
+    }
+
+
+def _replace_csv_rows_unlocked(csv_path: Path, headers: list[str], rows: list[dict[str, str]]) -> None:
+    temp_file = csv_path.with_name(csv_path.name + ".tmp")
+    try:
+        with temp_file.open("w", newline="", encoding="utf-8") as csv_file:
+            writer = csv.DictWriter(csv_file, fieldnames=headers)
+            writer.writeheader()
+            writer.writerows(rows)
+        temp_file.replace(csv_path)
+    except Exception:
+        temp_file.unlink(missing_ok=True)
+        raise
+
+
+def _write_csv_row_unlocked(
+    csv_path: Path,
+    headers: list[str],
+    values: dict[str, str],
+    *,
+    reuse_first_blank: bool,
+) -> None:
+    fieldnames = headers
+    existing_rows = []
+    if csv_path.exists() and csv_path.stat().st_size:
+        with csv_path.open("r", newline="", encoding="utf-8-sig") as csv_file:
+            reader = csv.DictReader(csv_file)
+            fieldnames = reader.fieldnames or headers
+            missing_headers = [
+                header for header in headers
+                if normalize_header(header) not in {normalize_header(name) for name in fieldnames}
+            ]
+            if missing_headers:
+                raise ValueError("Missing CSV columns: " + ", ".join(missing_headers))
+            existing_rows = list(reader)
+
+    new_row = _normalize_csv_row(values, fieldnames)
+    rows_to_write = []
+    inserted = False
+    for existing_row in existing_rows:
+        if not _csv_row_has_data(existing_row):
+            if reuse_first_blank and not inserted:
+                rows_to_write.append(new_row)
+                inserted = True
+            continue
+        rows_to_write.append(_normalize_csv_row(existing_row, fieldnames))
+    if not inserted:
+        rows_to_write.append(new_row)
+
+    _replace_csv_rows_unlocked(csv_path, fieldnames, rows_to_write)
+
+
+def find_library_item(identifier: str) -> dict[str, str] | None:
+    normalized_identifier = clean_isbn(identifier)
+    if not normalized_identifier:
+        return None
+
+    with CSV_LOCK:
+        if not CSV_FILE.exists() or CSV_FILE.stat().st_size == 0:
+            return None
+        with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as csv_file:
+            reader = csv.DictReader(csv_file)
+            columns = {normalize_header(header): header for header in reader.fieldnames or []}
+            identifier_column = columns.get(normalize_header("ISBN"))
+            title_column = columns.get(normalize_header("Book Title"))
+            if identifier_column is None or title_column is None:
+                raise ValueError("The library CSV must contain ISBN and Book Title columns.")
+            for row in reader:
+                if clean_isbn(row.get(identifier_column, "")) == normalized_identifier:
+                    item_type_column = columns.get(normalize_header("Type"))
+                    item_type_value = row.get(item_type_column, "") if item_type_column else "Book"
+                    item_type = item_type_value.strip().lower()
+                    return {
+                        "identifier": normalized_identifier,
+                        "title": (row.get(title_column) or "").strip(),
+                        "type": "vinyl" if item_type == "vinyl" else "book",
+                    }
+    return None
+
+
+def _latest_checkout_unlocked(identifier: str) -> dict[str, str] | None:
+    if not CHECKOUT_CSV_FILE.exists() or CHECKOUT_CSV_FILE.stat().st_size == 0:
+        return None
+    with CHECKOUT_CSV_FILE.open("r", newline="", encoding="utf-8-sig") as csv_file:
+        reader = csv.DictReader(csv_file)
+        latest = None
+        for row in reader:
+            if clean_isbn(row.get("ISBN/UPC", "")) == clean_isbn(identifier):
+                latest = row
+    if latest and latest.get("Action", "").strip().lower() == "check out":
+        return latest
+    return None
+
+
+def get_latest_checkout(identifier: str) -> dict[str, str] | None:
+    with CSV_LOCK:
+        return _latest_checkout_unlocked(identifier)
+
+
+def _active_checkouts_unlocked() -> dict[str, dict[str, str]]:
+    if not CHECKOUT_CSV_FILE.exists() or CHECKOUT_CSV_FILE.stat().st_size == 0:
+        return {}
+    with CHECKOUT_CSV_FILE.open("r", newline="", encoding="utf-8-sig") as csv_file:
+        reader = csv.DictReader(csv_file)
+        columns = {normalize_header(header): header for header in reader.fieldnames or []}
+        required = ("Action", "ISBN/UPC", "Checkout Date", "Name of Person Checking Out")
+        missing = [header for header in required if normalize_header(header) not in columns]
+        if missing:
+            raise ValueError("The checkout CSV is missing columns: " + ", ".join(missing))
+        action_column, identifier_column, date_column, name_column = (
+            columns[normalize_header(header)] for header in required
+        )
+        latest_by_identifier = {}
+        for row in reader:
+            identifier = clean_isbn(row.get(identifier_column, ""))
+            if identifier:
+                latest_by_identifier[identifier] = {
+                    "Action": row.get(action_column, ""),
+                    "Checkout Date": row.get(date_column, ""),
+                    "Name of Person Checking Out": row.get(name_column, ""),
+                }
+
+    return {
+        identifier: row
+        for identifier, row in latest_by_identifier.items()
+        if (row.get("Action") or "").strip().lower() == "check out"
+    }
+
+
+def _sync_catalog_checkout_status_unlocked(headers: list[str]) -> None:
+    if not CSV_FILE.exists() or CSV_FILE.stat().st_size == 0:
+        return
+    active_checkouts = _active_checkouts_unlocked()
+    with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as csv_file:
+        reader = csv.DictReader(csv_file)
+        fieldnames = reader.fieldnames or headers
+        columns = {normalize_header(header): header for header in fieldnames}
+        required = ("ISBN", "checkout_person", "checkout_date")
+        missing = [header for header in required if normalize_header(header) not in columns]
+        if missing:
+            raise ValueError("The library CSV is missing columns: " + ", ".join(missing))
+        identifier_column, person_column, date_column = (
+            columns[normalize_header(header)] for header in required
+        )
+        rows_to_write = []
+        changed = False
+        for row in reader:
+            if not _csv_row_has_data(row):
+                changed = True
+                continue
+            normalized_row = _normalize_csv_row(row, fieldnames)
+            identifier = clean_isbn(normalized_row.get(identifier_column, ""))
+            active_checkout = active_checkouts.get(identifier)
+            checkout_name = (
+                (active_checkout.get("Name of Person Checking Out") or "").strip()
+                if active_checkout
+                else ""
+            )
+            person = checkout_name.split()[0] if checkout_name else ""
+            checkout_date = (
+                (active_checkout.get("Checkout Date") or "").strip()
+                if active_checkout
+                else ""
+            )
+            if normalized_row.get(person_column, "") != person or normalized_row.get(date_column, "") != checkout_date:
+                normalized_row[person_column] = person
+                normalized_row[date_column] = checkout_date
+                changed = True
+            rows_to_write.append(normalized_row)
+
+    if changed:
+        _replace_csv_rows_unlocked(CSV_FILE, fieldnames, rows_to_write)
+
+
+def sync_checkout_status() -> None:
+    headers = ensure_csv_schema()
+    with CSV_LOCK:
+        _sync_catalog_checkout_status_unlocked(headers)
+
+
+def append_checkout_event(
+    action: str,
+    identifier: str,
+    title: str,
+    transaction_date: str,
+    name: str,
+    email: str,
+) -> tuple[bool, dict[str, str] | None]:
+    catalog_headers = ensure_csv_schema()
+    with CSV_LOCK:
+        current_checkout = _latest_checkout_unlocked(identifier)
+        if action == "Check out" and current_checkout:
+            return False, current_checkout
+        if action == "Check in" and not current_checkout:
+            return False, None
+
+        _write_csv_row_unlocked(
+            CHECKOUT_CSV_FILE,
+            CHECKOUT_HEADERS,
+            {
+                "Action": action,
+                "ISBN/UPC": clean_isbn(identifier),
+                "Title": title,
+                "Checkout Date": transaction_date if action == "Check out" else "",
+                "Checkin Date": transaction_date if action == "Check in" else "",
+                "Name of Person Checking Out": name,
+                "Contact Email": email,
+            },
+            reuse_first_blank=False,
+        )
+        _sync_catalog_checkout_status_unlocked(catalog_headers)
+    return True, None
 
 
 def get_google_books_api_key() -> str:
@@ -286,7 +542,7 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
     row_values = {
         "Type": "Book" if item_type == "book" else "Vinyl",
         "Book Title": values.get("title", ""),
-        "ISBN": values.get("identifier", ""),
+        "ISBN": normalize_item_identifier(values.get("identifier", ""), item_type),
         "Book cover image": values.get("cover", ""),
         "page length": values.get("pages", ""),
         "Bookshelf": values.get("shelf", ""),
@@ -301,23 +557,21 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
         "Discogs URL": values.get("discogs_url", ""),
         "Vinyl cover image": values.get("vinyl_cover", ""),
     }
-    columns = {normalize_header(header): index for index, header in enumerate(headers)}
-    row = [""] * len(headers)
-    for header, value in row_values.items():
-        column = columns.get(normalize_header(header))
-        if column is not None:
-            row[column] = value
-
-    with CSV_LOCK, CSV_FILE.open("a", newline="", encoding="utf-8") as csv_file:
-        csv.writer(csv_file).writerow(row)
+    with CSV_LOCK:
+        _write_csv_row_unlocked(
+            CSV_FILE,
+            headers,
+            row_values,
+            reuse_first_blank=True,
+        )
 
 
 class LibraryManager(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Ex Libris the Brown Family — Library Entry")
-        self.geometry("620x440")
-        self.minsize(520, 380)
+        self.geometry("620x540")
+        self.minsize(520, 500)
         self.configure(background=FLORAL_WHITE)
         self._configure_style()
         self.logo_large = self._load_logo(LOGO_LARGE_FILE)
@@ -325,6 +579,10 @@ class LibraryManager(tk.Tk):
         self.forms: dict[str, dict] = {}
         self.pages: dict[str, ttk.Frame] = {}
         self.active_type = "book"
+        try:
+            sync_checkout_status()
+        except (csv.Error, OSError, ValueError) as error:
+            messagebox.showerror("Could not sync checkout status", str(error), parent=self)
         self._build_form()
 
     def _configure_style(self) -> None:
@@ -350,6 +608,11 @@ class LibraryManager(tk.Tk):
             background=[("pressed", TERRACOTTA_CLAY), ("active", "#b88b47")],
             foreground=[("active", GRANITE)],
         )
+        style.configure("Submit.TButton", background=TERRACOTTA_CLAY, foreground=FLORAL_WHITE, padding=(12, 8), borderwidth=0)
+        style.map("Submit.TButton", background=[("pressed", "#743d3a"), ("active", "#804742")])
+        style.configure("Return.TButton", background=DUSTY_OLIVE, foreground=FLORAL_WHITE, padding=(10, 6), borderwidth=0)
+        style.map("Return.TButton", background=[("pressed", GRANITE), ("active", "#49614a")])
+        style.configure("FormTitle.TLabel", font=("Georgia", 16, "bold"), foreground=GRANITE)
         style.configure("TNotebook", background=FLORAL_WHITE, borderwidth=0)
         style.configure(
             "TNotebook.Tab",
@@ -412,8 +675,34 @@ class LibraryManager(tk.Tk):
         ttk.Button(choices, text="Vinyls", command=lambda: self._open_entry_app("vinyl")).pack(
             side="left", padx=10, ipadx=18, ipady=8
         )
+        ttk.Label(self.start_frame, text="or would you like to", style="Prompt.TLabel").pack(pady=(22, 8))
+        ttk.Button(
+            self.start_frame,
+            text="Check out/ check in",
+            style="Manual.TButton",
+            command=self._open_checkout_form,
+        ).pack(ipadx=14, ipady=6)
 
-        self.notebook = ttk.Notebook(self)
+        self.library_container = ttk.Frame(self)
+        self.library_container.columnconfigure(0, weight=1)
+        self.library_container.rowconfigure(0, weight=1)
+        self.notebook = ttk.Notebook(self.library_container)
+        self.notebook.grid(row=0, column=0, sticky="nsew")
+        self.library_sidebar = ttk.Frame(self.library_container, padding=(8, 2, 16, 12))
+        self.library_sidebar.columnconfigure(0, weight=1)
+        self.library_sidebar.rowconfigure(1, weight=1)
+        self.library_sidebar.grid(row=0, column=1, sticky="nsew")
+        self.return_main_button = ttk.Button(
+            self.library_sidebar,
+            text="Return to Main Menu",
+            style="Return.TButton",
+            command=self._show_start_screen,
+        )
+        self.return_main_button.grid(row=0, column=0, sticky="ne")
+        if self.logo_small:
+            ttk.Label(self.library_sidebar, image=self.logo_small).grid(
+                row=2, column=0, sticky="se", pady=(8, 0)
+            )
         book_page = ttk.Frame(self.notebook, padding=16)
         vinyl_page = ttk.Frame(self.notebook, padding=16)
         self.pages = {"book": book_page, "vinyl": vinyl_page}
@@ -422,6 +711,225 @@ class LibraryManager(tk.Tk):
         self._build_media_form(book_page, "book")
         self._build_media_form(vinyl_page, "vinyl")
         self.notebook.bind("<<NotebookTabChanged>>", self._tab_changed)
+        self._build_checkout_form()
+
+    def _build_checkout_form(self) -> None:
+        self.checkout_frame = ttk.Frame(self, padding=24)
+        self.checkout_frame.columnconfigure(0, weight=1)
+        self.checkout_frame.rowconfigure(0, weight=1)
+        self.checkout_content = ttk.Frame(self.checkout_frame)
+        self.checkout_content.columnconfigure(1, weight=1)
+        self.checkout_content.grid(row=0, column=0, sticky="nsew")
+        self.checkout_sidebar = ttk.Frame(self.checkout_frame, padding=(8, 2, 16, 12))
+        self.checkout_sidebar.columnconfigure(0, weight=1)
+        self.checkout_sidebar.rowconfigure(1, weight=1)
+        self.checkout_sidebar.grid(row=0, column=1, sticky="nsew")
+        self.checkout_return_button = ttk.Button(
+            self.checkout_sidebar,
+            text="Return to Main Menu",
+            style="Return.TButton",
+            command=self._show_start_screen,
+        )
+        self.checkout_return_button.grid(row=0, column=0, sticky="ne")
+        if self.logo_small:
+            ttk.Label(self.checkout_sidebar, image=self.logo_small).grid(
+                row=2, column=0, sticky="se", pady=(8, 0)
+            )
+
+        ttk.Label(self.checkout_content, text="Check out / check in", style="FormTitle.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, 12)
+        )
+        ttk.Label(self.checkout_content, text="Type").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=6)
+        self.checkout_action = tk.StringVar(value="Check out")
+        action_picker = ttk.Combobox(
+            self.checkout_content,
+            textvariable=self.checkout_action,
+            values=("Check out", "Check in"),
+            state="readonly",
+        )
+        action_picker.grid(row=1, column=1, sticky="ew", pady=6)
+        action_picker.bind("<<ComboboxSelected>>", self._checkout_type_changed)
+
+        self.checkout_identifier = ttk.Entry(self.checkout_content)
+        ttk.Label(self.checkout_content, text="ISBN / UPC").grid(
+            row=2, column=0, sticky="w", padx=(0, 12), pady=6
+        )
+        self.checkout_identifier.grid(row=2, column=1, sticky="ew", pady=6)
+        self.checkout_lookup_button = ttk.Button(
+            self.checkout_content, text="Look Up", command=self._lookup_checkout_item
+        )
+        self.checkout_lookup_button.grid(row=2, column=2, padx=(8, 0), pady=6)
+        self.checkout_identifier.bind("<Return>", self._checkout_return)
+        self.checkout_status = tk.StringVar(value="Enter or scan an ISBN / UPC from your library.")
+        ttk.Label(
+            self.checkout_content,
+            textvariable=self.checkout_status,
+            wraplength=650,
+        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 12))
+
+        self.checkout_details = ttk.Frame(self.checkout_content)
+        self.checkout_details.columnconfigure(1, weight=1)
+        labels = ("Title", "Checkout date", "Name of person checking out", "Contact email")
+        self.checkout_entries: dict[str, ttk.Entry] = {}
+        for row, (key, label) in enumerate(zip(("title", "date", "name", "email"), labels)):
+            field_label = ttk.Label(self.checkout_details, text=label)
+            field_label.grid(row=row, column=0, sticky="w", padx=(0, 12), pady=6)
+            if key == "date":
+                self.checkout_date_label = field_label
+            entry = ttk.Entry(self.checkout_details)
+            entry.grid(row=row, column=1, sticky="ew", pady=6)
+            self.checkout_entries[key] = entry
+        self.checkout_submit = ttk.Button(
+            self.checkout_details,
+            text="Submit",
+            style="Submit.TButton",
+            command=self._submit_checkout_event,
+        )
+        self.checkout_submit.grid(row=4, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        self.checkout_details.grid(row=4, column=0, columnspan=3, sticky="ew")
+        self.checkout_details.grid_remove()
+        self.checkout_item: dict[str, str] | None = None
+
+    def _show_start_screen(self) -> None:
+        self.library_container.pack_forget()
+        self.checkout_frame.pack_forget()
+        self.start_frame.pack(fill="both", expand=True)
+        self.title("Ex Libris the Brown Family — Library Entry")
+        self.geometry("620x540")
+
+    def _open_checkout_form(self) -> None:
+        self.start_frame.pack_forget()
+        self.library_container.pack_forget()
+        self.checkout_frame.pack(fill="both", expand=True)
+        self.title("Personal Library — Check Out / Check In")
+        self.geometry("760x540")
+        self.checkout_identifier.focus_set()
+
+    def _checkout_return(self, _event=None) -> str:
+        self.checkout_lookup_button.invoke()
+        return "break"
+
+    def _checkout_type_changed(self, _event=None) -> None:
+        self.checkout_item = None
+        self.checkout_details.grid_remove()
+        action = self.checkout_action.get().lower()
+        self.checkout_date_label.configure(text="Check-in date" if action == "check in" else "Checkout date")
+        self.checkout_status.set(f"Enter or scan an ISBN / UPC to {action} an item.")
+        self.checkout_identifier.focus_set()
+
+    def _set_checkout_entry(self, key: str, value: str) -> None:
+        entry = self.checkout_entries[key]
+        state = entry.cget("state")
+        if state == "readonly":
+            entry.configure(state="normal")
+        entry.delete(0, "end")
+        entry.insert(0, value)
+        if key == "title":
+            entry.configure(state="readonly")
+
+    def _lookup_checkout_item(self) -> None:
+        identifier = clean_isbn(self.checkout_identifier.get())
+        if not identifier:
+            self.checkout_status.set("Enter or scan an ISBN / UPC first.")
+            self.checkout_identifier.focus_set()
+            return
+        try:
+            item = find_library_item(identifier)
+            current_checkout = get_latest_checkout(identifier) if item else None
+        except (csv.Error, OSError, ValueError) as error:
+            messagebox.showerror("Could not search library", str(error), parent=self)
+            return
+        if not item:
+            self.checkout_details.grid_remove()
+            self.checkout_item = None
+            messagebox.showinfo(
+                "Item not found",
+                "This book/vinyl is not saved in your library.",
+                parent=self,
+            )
+            return
+
+        action = self.checkout_action.get()
+        item_type = item["type"]
+        self.checkout_date_label.configure(text="Check-in date" if action == "Check in" else "Checkout date")
+        if action == "Check out" and current_checkout:
+            checkout_name = current_checkout.get("Name of Person Checking Out", "")
+            checkout_date = current_checkout.get("Checkout Date", "")
+            self.checkout_details.grid_remove()
+            self.checkout_item = None
+            messagebox.showinfo(
+                "Already checked out",
+                f"This {item_type} is currently checked out by {checkout_name} on {checkout_date}.",
+                parent=self,
+            )
+            return
+        if action == "Check in" and not current_checkout:
+            self.checkout_details.grid_remove()
+            self.checkout_item = None
+            messagebox.showinfo(
+                "Not checked out",
+                f"This {item_type} is not currently checked out.",
+                parent=self,
+            )
+            return
+
+        self.checkout_item = item
+        self._set_checkout_entry("title", item["title"])
+        self._set_checkout_entry("date", date.today().isoformat())
+        self._set_checkout_entry("name", current_checkout.get("Name of Person Checking Out", "") if current_checkout else "")
+        self._set_checkout_entry("email", current_checkout.get("Contact Email", "") if current_checkout else "")
+        self.checkout_details.grid()
+        self.checkout_status.set("Review the details, then submit.")
+        (self.checkout_entries["name"] if action == "Check out" else self.checkout_entries["date"]).focus_set()
+
+    def _submit_checkout_event(self) -> None:
+        item = self.checkout_item
+        if not item:
+            return
+        action = self.checkout_action.get()
+        transaction_date = self.checkout_entries["date"].get().strip()
+        name = self.checkout_entries["name"].get().strip()
+        email = self.checkout_entries["email"].get().strip()
+        title = self.checkout_entries["title"].get().strip()
+        try:
+            date.fromisoformat(transaction_date)
+        except ValueError:
+            messagebox.showerror("Invalid date", "Enter a date in YYYY-MM-DD format.", parent=self)
+            return
+        if not name or not email:
+            messagebox.showerror(
+                "Missing contact details",
+                "Enter the name and contact email before submitting.",
+                parent=self,
+            )
+            return
+
+        try:
+            saved, current_checkout = append_checkout_event(
+                action, item["identifier"], title, transaction_date, name, email
+            )
+        except (csv.Error, OSError, ValueError) as error:
+            messagebox.showerror("Could not save transaction", str(error), parent=self)
+            return
+        if not saved:
+            if action == "Check out" and current_checkout:
+                message = (
+                    f"This {item['type']} is currently checked out by "
+                    f"{current_checkout.get('Name of Person Checking Out', '')} on "
+                    f"{current_checkout.get('Checkout Date', '')}."
+                )
+                title_text = "Already checked out"
+            else:
+                message = f"This {item['type']} is not currently checked out."
+                title_text = "Not checked out"
+            messagebox.showinfo(title_text, message, parent=self)
+            return
+
+        self.checkout_details.grid_remove()
+        self.checkout_item = None
+        self.checkout_identifier.delete(0, "end")
+        self.checkout_status.set(f"{action} recorded for {title}.")
+        self.checkout_identifier.focus_set()
 
     def _build_media_form(self, page: ttk.Frame, media_type: str) -> None:
         page.columnconfigure(1, weight=1)
@@ -441,8 +949,6 @@ class LibraryManager(tk.Tk):
             return "break"
 
         identifier_entry.bind("<Return>", invoke_lookup)
-        if self.logo_small:
-            ttk.Label(page, image=self.logo_small).grid(row=0, column=3, padx=(12, 0), pady=2, sticky="e")
 
         status = tk.StringVar(value="Enter an ISBN and look it up." if media_type == "book" else "Enter a barcode and look it up.")
         manual_button = ttk.Button(
@@ -529,9 +1035,9 @@ class LibraryManager(tk.Tk):
 
     def _open_entry_app(self, media_type: str) -> None:
         self.start_frame.pack_forget()
-        self.notebook.pack(fill="both", expand=True)
+        self.library_container.pack(fill="both", expand=True)
         self.notebook.select(self.pages[media_type])
-        self.geometry("760x260")
+        self.geometry("800x260")
         self.forms[media_type]["identifier_entry"].focus_set()
 
     def _tab_changed(self, _event=None) -> None:
@@ -539,7 +1045,7 @@ class LibraryManager(tk.Tk):
         self.active_type = "book" if selected == 0 else "vinyl"
         self.title("Personal Library — Add a Book" if self.active_type == "book" else "Personal Library — Add Vinyl")
         form = self.forms[self.active_type]
-        self.geometry("760x760" if form["details_frame"].winfo_manager() else "760x260")
+        self.geometry("800x760" if form["details_frame"].winfo_manager() else "800x260")
 
     def _show_shelf_reference(self) -> None:
         window = tk.Toplevel(self)
@@ -587,7 +1093,7 @@ class LibraryManager(tk.Tk):
         form = self.forms[media_type]
         if form["details_frame"].winfo_manager():
             form["details_frame"].grid_remove()
-        self.geometry("760x260")
+        self.geometry("800x260")
 
     def _show_details(self, media_type: str) -> None:
         form = self.forms[media_type]
@@ -798,6 +1304,12 @@ class LibraryManager(tk.Tk):
         if media_type == "vinyl" and values["genre"] not in VINYL_GENRES:
             messagebox.showerror("Genre required", "Select a genre before adding the vinyl record.", parent=self)
             form["entries"]["genre"].focus_set()
+            return
+        try:
+            values["identifier"] = normalize_item_identifier(values["identifier"], media_type)
+        except ValueError as error:
+            messagebox.showerror("Invalid identifier", str(error), parent=self)
+            form["entries"]["identifier"].focus_set()
             return
         try:
             duplicate = bool(values["identifier"]) and csv_contains_identifier(values["identifier"], media_type)
