@@ -52,6 +52,17 @@ The check-out/check-in screen matches exact ISBN / UPC values in the catalogue a
    python desktop_app/library_manager.py
    ```
 
+### Build a Windows executable
+
+With the project virtual environment available, install the build dependency and run the build script:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\desktop_app\build_exe.ps1
+```
+
+This creates `desktop_app/library_manager.exe`, which can run without Python installed. Create a desktop shortcut to that executable. Keep it in `desktop_app` and keep the repository's `Assets` folder in place; the app reads and writes the catalogue there. Keep `desktop_app/credentials.json` beside the executable—credentials are not bundled into the EXE.
+
 The app adds `Type` and vinyl metadata columns to the CSV while retaining the original book columns and data. Vinyl rows store the album title in `Book Title` and barcode / UPC in `ISBN`. Before saving, the app checks for a duplicate identifier of the same type and asks you to confirm.
 
 ## Publish with GitHub Pages

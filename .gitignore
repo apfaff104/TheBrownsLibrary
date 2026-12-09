@@ -5,3 +5,8 @@ desktop_app/token.json
 # Python-generated files
 __pycache__/
 *.py[cod]
+
+# PyInstaller build artifacts
+/desktop_app/build/
+/desktop_app/library_manager.spec
+/desktop_app/library_manager.exe

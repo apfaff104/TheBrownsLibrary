@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import sys
 import threading
 import tkinter as tk
 from datetime import date
@@ -14,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-APP_DIRECTORY = Path(__file__).resolve().parent
+APP_DIRECTORY = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CREDENTIALS_FILE = APP_DIRECTORY / "credentials.json"
 CSV_FILE = APP_DIRECTORY.parent / "Assets" / "thebrowns_library.csv"
 SHELF_IMAGE_FILE = APP_DIRECTORY.parent / "Assets" / "bookshelf.png"
