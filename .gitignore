@@ -1,6 +1,7 @@
-# Local API credentials and legacy tokens
+# Local API credentials and checkout history
 desktop_app/credentials.json
 desktop_app/token.json
+Assets/checkout_in_brownslibrary.csv
 
 # Python-generated files
 __pycache__/

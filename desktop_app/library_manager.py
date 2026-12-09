@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import re
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -94,6 +96,119 @@ CHECKOUT_HEADERS = [
     "Name of Person Checking Out",
     "Contact Email",
 ]
+REPOSITORY_DIRECTORY = APP_DIRECTORY.parent
+CATALOG_RELATIVE_PATH = Path("Assets") / "thebrowns_library.csv"
+CHECKOUT_LOG_RELATIVE_PATH = Path("Assets") / "checkout_in_brownslibrary.csv"
+
+
+class GitOperationError(RuntimeError):
+    pass
+
+
+def _run_git(repository: Path, *arguments: str) -> str:
+    environment = dict(os.environ)
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        result = subprocess.run(
+            ["git", *arguments],
+            cwd=repository,
+            capture_output=True,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            encoding="utf-8",
+            env=environment,
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            text=True,
+            timeout=180,
+        )
+    except FileNotFoundError as error:
+        raise GitOperationError("Git was not found. Install Git for Windows and try again.") from error
+    except subprocess.TimeoutExpired as error:
+        raise GitOperationError("The Git operation timed out. Check your connection and try again.") from error
+
+    output = result.stdout.strip()
+    if result.returncode:
+        detail = result.stderr.strip() or output or f"Git exited with code {result.returncode}."
+        raise GitOperationError(detail)
+    return output
+
+
+def _verify_repository_root(repository: Path) -> None:
+    root = Path(_run_git(repository, "rev-parse", "--show-toplevel")).resolve()
+    if root != repository.resolve():
+        raise GitOperationError(f"Expected repository root {repository.resolve()}, but Git reported {root}.")
+
+
+def catalog_has_local_changes(repository: Path) -> bool:
+    return bool(
+        _run_git(
+            repository,
+            "status",
+            "--porcelain",
+            "--",
+            CATALOG_RELATIVE_PATH.as_posix(),
+        )
+    )
+
+
+def commit_catalog_changes(repository: Path) -> bool:
+    if not catalog_has_local_changes(repository):
+        return False
+    _run_git(
+        repository,
+        "commit",
+        "--only",
+        "-m",
+        "Update library catalog",
+        "--",
+        CATALOG_RELATIVE_PATH.as_posix(),
+    )
+    return True
+
+
+def refresh_repository(repository: Path) -> str:
+    _verify_repository_root(repository)
+    local_changes = _run_git(
+        repository,
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--",
+        ".",
+        f":(exclude){CHECKOUT_LOG_RELATIVE_PATH.as_posix()}",
+    )
+    if local_changes:
+        raise GitOperationError(
+            "Refresh stopped because there are local changes. Use Commit & Push Changes or resolve them in "
+            "GitHub Desktop, then try again. The private checkout history is left untouched."
+        )
+    output = _run_git(repository, "pull", "--ff-only")
+    return output or "Repository is already up to date."
+
+
+def commit_and_push_catalog(repository: Path) -> str:
+    _verify_repository_root(repository)
+    branch = _run_git(repository, "branch", "--show-current")
+    if not branch:
+        raise GitOperationError("This checkout is not on a branch. Switch to a branch in GitHub Desktop and retry.")
+    upstream = _run_git(
+        repository,
+        "rev-parse",
+        "--abbrev-ref",
+        "--symbolic-full-name",
+        "@{upstream}",
+    )
+    remote, separator, remote_branch = upstream.partition("/")
+    if not separator or not remote_branch:
+        raise GitOperationError(
+            f"Branch '{branch}' has no remote upstream. Configure it in GitHub Desktop and retry."
+        )
+
+    committed = commit_catalog_changes(repository)
+    _run_git(repository, "push", remote, f"HEAD:refs/heads/{remote_branch}")
+    action = "Catalog changes committed and pushed" if committed else "Pending commits pushed"
+    return f"{action} to {upstream}."
 
 
 def normalize_header(value: str) -> str:
@@ -571,20 +686,31 @@ class LibraryManager(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Ex Libris the Brown Family — Library Entry")
-        self.geometry("620x540")
-        self.minsize(520, 500)
         self.configure(background=FLORAL_WHITE)
         self._configure_style()
         self.logo_large = self._load_logo(LOGO_LARGE_FILE)
+        self.logo_large_original = self.logo_large
         self.logo_small = self._load_logo(LOGO_SMALL_FILE)
         self.forms: dict[str, dict] = {}
         self.pages: dict[str, ttk.Frame] = {}
+        self.push_buttons: dict[str, ttk.Button] = {}
+        self.repository_action_buttons: list[ttk.Button] = []
         self.active_type = "book"
+        self.repository_busy = False
+        self.pending_repository_changes = False
+        self.repository_status = tk.StringVar(value="")
+        self.refresh_status = tk.StringVar(value="")
         try:
             sync_checkout_status()
         except (csv.Error, OSError, ValueError) as error:
             messagebox.showerror("Could not sync checkout status", str(error), parent=self)
         self._build_form()
+        self._fit_start_window()
+        try:
+            self.pending_repository_changes = catalog_has_local_changes(REPOSITORY_DIRECTORY)
+        except GitOperationError:
+            pass
+        self._update_push_buttons()
 
     def _configure_style(self) -> None:
         style = ttk.Style(self)
@@ -656,8 +782,23 @@ class LibraryManager(tk.Tk):
     def _build_form(self) -> None:
         self.start_frame = ttk.Frame(self, padding=24)
         self.start_frame.pack(fill="both", expand=True)
+        refresh_panel = ttk.Frame(self.start_frame)
+        refresh_panel.pack(anchor="ne", pady=(0, 8))
+        ttk.Label(refresh_panel, text="It's always a good idea to", style="Prompt.TLabel").pack()
+        self.refresh_button = ttk.Button(
+            refresh_panel,
+            text="Refresh your Repository",
+            style="Submit.TButton",
+            command=self._refresh_repository,
+        )
+        self.refresh_button.pack(pady=3)
+        ttk.Label(refresh_panel, text="before you begin!", style="Prompt.TLabel").pack()
+        ttk.Label(refresh_panel, textvariable=self.refresh_status, wraplength=280).pack(pady=(3, 0))
         if self.logo_large:
-            ttk.Label(self.start_frame, image=self.logo_large).pack(pady=(0, 8))
+            self.large_logo_label = ttk.Label(self.start_frame, image=self.logo_large)
+            self.large_logo_label.pack(pady=(0, 8))
+        else:
+            self.large_logo_label = None
         ttk.Label(
             self.start_frame,
             text="Ex Libris the Brown Family",
@@ -670,19 +811,20 @@ class LibraryManager(tk.Tk):
         ).pack(pady=(0, 20))
         choices = ttk.Frame(self.start_frame)
         choices.pack()
-        ttk.Button(choices, text="Books", command=lambda: self._open_entry_app("book")).pack(
-            side="left", padx=10, ipadx=18, ipady=8
-        )
-        ttk.Button(choices, text="Vinyls", command=lambda: self._open_entry_app("vinyl")).pack(
-            side="left", padx=10, ipadx=18, ipady=8
-        )
+        book_button = ttk.Button(choices, text="Books", command=lambda: self._open_entry_app("book"))
+        book_button.pack(side="left", padx=10, ipadx=18, ipady=8)
+        vinyl_button = ttk.Button(choices, text="Vinyls", command=lambda: self._open_entry_app("vinyl"))
+        vinyl_button.pack(side="left", padx=10, ipadx=18, ipady=8)
+        self.repository_action_buttons.extend((book_button, vinyl_button))
         ttk.Label(self.start_frame, text="or would you like to", style="Prompt.TLabel").pack(pady=(22, 8))
-        ttk.Button(
+        checkout_menu_button = ttk.Button(
             self.start_frame,
             text="Check out/ check in",
             style="Manual.TButton",
             command=self._open_checkout_form,
-        ).pack(ipadx=14, ipady=6)
+        )
+        checkout_menu_button.pack(ipadx=14, ipady=6)
+        self.repository_action_buttons.append(checkout_menu_button)
 
         self.library_container = ttk.Frame(self)
         self.library_container.columnconfigure(0, weight=1)
@@ -787,16 +929,139 @@ class LibraryManager(tk.Tk):
             command=self._submit_checkout_event,
         )
         self.checkout_submit.grid(row=4, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        self.repository_action_buttons.append(self.checkout_submit)
         self.checkout_details.grid(row=4, column=0, columnspan=3, sticky="ew")
         self.checkout_details.grid_remove()
         self.checkout_item: dict[str, str] | None = None
+        checkout_repository_footer = ttk.Frame(self.checkout_content)
+        checkout_repository_footer.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(12, 0))
+        checkout_repository_footer.columnconfigure(0, weight=1)
+        ttk.Label(checkout_repository_footer, textvariable=self.repository_status, wraplength=460).grid(
+            row=0, column=0, sticky="w", padx=(0, 12)
+        )
+        self.checkout_push_button = ttk.Button(
+            checkout_repository_footer,
+            text="Commit & Push Changes",
+            style="Submit.TButton",
+            command=self._confirm_commit_and_push,
+            state="disabled",
+        )
+        self.checkout_push_button.grid(row=0, column=1, sticky="e")
+        self.push_buttons["checkout"] = self.checkout_push_button
+
+    def _update_push_buttons(self) -> None:
+        state = "disabled" if self.repository_busy or not self.pending_repository_changes else "normal"
+        for button in self.push_buttons.values():
+            button.configure(state=state)
+        action_state = "disabled" if self.repository_busy else "normal"
+        for button in self.repository_action_buttons:
+            button.configure(state=action_state)
+        self.refresh_button.configure(state=action_state)
+
+    def _mark_repository_changes_pending(self) -> None:
+        self.pending_repository_changes = True
+        self.repository_status.set("Changes are ready to commit and push.")
+        self._update_push_buttons()
+
+    def _refresh_repository(self) -> None:
+        self._start_repository_operation("refresh")
+
+    def _confirm_commit_and_push(self) -> None:
+        if self.repository_busy:
+            return
+        confirmed = messagebox.askyesno(
+            "Commit & Push Changes",
+            "This creates a commit with only the public library catalog CSV, then pushes the current branch. "
+            "Other local commits already on this branch may also be pushed. Checkout history and other working-tree "
+            "files will not be included in the new commit. Continue?",
+            parent=self,
+        )
+        if confirmed:
+            self._start_repository_operation("push")
+
+    def _start_repository_operation(self, operation: str) -> None:
+        if self.repository_busy:
+            return
+        self.repository_busy = True
+        self._update_push_buttons()
+        if operation == "refresh":
+            self.refresh_status.set("Refreshing the repository…")
+        else:
+            self.repository_status.set("Committing and pushing the catalog…")
+        threading.Thread(
+            target=self._repository_worker,
+            args=(operation,),
+            daemon=True,
+        ).start()
+
+    def _repository_worker(self, operation: str) -> None:
+        try:
+            if operation == "refresh":
+                message = refresh_repository(REPOSITORY_DIRECTORY)
+                sync_checkout_status()
+            else:
+                message = commit_and_push_catalog(REPOSITORY_DIRECTORY)
+            pending = catalog_has_local_changes(REPOSITORY_DIRECTORY)
+            self.after(0, self._repository_operation_succeeded, operation, message, pending)
+        except (GitOperationError, OSError, csv.Error, ValueError) as error:
+            self.after(0, self._repository_operation_failed, operation, str(error))
+
+    def _repository_operation_succeeded(self, operation: str, message: str, pending: bool) -> None:
+        self.repository_busy = False
+        self.pending_repository_changes = pending
+        self._update_push_buttons()
+        if operation == "refresh":
+            self.refresh_status.set(message)
+            self.repository_status.set(
+                "Local checkout status updated; catalog changes are ready to push." if pending else ""
+            )
+        else:
+            self.repository_status.set(message)
+
+    def _repository_operation_failed(self, operation: str, error: str) -> None:
+        self.repository_busy = False
+        self._update_push_buttons()
+        if operation == "refresh":
+            self.refresh_status.set("Repository refresh failed.")
+            title = "Could not refresh repository"
+        else:
+            self.repository_status.set("Commit or push failed. Review the message and retry.")
+            title = "Could not commit and push"
+        messagebox.showerror(title, error, parent=self)
+
+    def _fit_start_window(self) -> None:
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+        max_width = max(480, screen_width - 64)
+        max_height = max(480, screen_height - 80)
+        if self.logo_large_original and self.large_logo_label:
+            self.logo_large = self.logo_large_original
+            self.large_logo_label.configure(image=self.logo_large)
+        self.update_idletasks()
+
+        if self.logo_large_original and self.large_logo_label:
+            for scale in range(2, 8):
+                if self.start_frame.winfo_reqheight() <= max_height:
+                    break
+                self.logo_large = self.logo_large_original.subsample(scale, scale)
+                self.large_logo_label.configure(image=self.logo_large)
+                self.update_idletasks()
+
+        desired_width = max(760, self.start_frame.winfo_reqwidth() + 48)
+        desired_height = max(760, self.start_frame.winfo_reqheight() + 48)
+        width = min(desired_width, max_width)
+        height = min(desired_height, max_height)
+        self.minsize(min(520, width), min(500, height))
+        x = max(0, (screen_width - width) // 2)
+        y = max(0, (screen_height - height) // 2)
+        self.geometry(f"{width}x{height}+{x}+{y}")
 
     def _show_start_screen(self) -> None:
         self.library_container.pack_forget()
         self.checkout_frame.pack_forget()
         self.start_frame.pack(fill="both", expand=True)
         self.title("Ex Libris the Brown Family — Library Entry")
-        self.geometry("620x540")
+        self._fit_start_window()
 
     def _open_checkout_form(self) -> None:
         self.start_frame.pack_forget()
@@ -930,6 +1195,7 @@ class LibraryManager(tk.Tk):
         self.checkout_item = None
         self.checkout_identifier.delete(0, "end")
         self.checkout_status.set(f"{action} recorded for {title}.")
+        self._mark_repository_changes_pending()
         self.checkout_identifier.focus_set()
 
     def _build_media_form(self, page: ttk.Frame, media_type: str) -> None:
@@ -1021,11 +1287,28 @@ class LibraryManager(tk.Tk):
             command=lambda item_type=media_type: self._clear_form(item_type),
         ).pack(side="left", padx=5)
         add_label = "Add book to library" if media_type == "book" else "Add vinyl to library"
-        ttk.Button(
+        add_button = ttk.Button(
             buttons,
             text=add_label,
             command=lambda item_type=media_type: self._add_item(item_type),
-        ).pack(side="left", padx=5)
+        )
+        add_button.pack(side="left", padx=5)
+        self.repository_action_buttons.append(add_button)
+        repository_footer = ttk.Frame(page)
+        repository_footer.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        repository_footer.columnconfigure(0, weight=1)
+        ttk.Label(repository_footer, textvariable=self.repository_status, wraplength=470).grid(
+            row=0, column=0, sticky="w", padx=(0, 12)
+        )
+        push_button = ttk.Button(
+            repository_footer,
+            text="Commit & Push Changes",
+            style="Submit.TButton",
+            command=self._confirm_commit_and_push,
+            state="disabled",
+        )
+        push_button.grid(row=0, column=1, sticky="e")
+        self.push_buttons[media_type] = push_button
         self.forms[media_type] = {
             "entries": entries,
             "identifier_entry": identifier_entry,
@@ -1042,6 +1325,8 @@ class LibraryManager(tk.Tk):
         self.forms[media_type]["identifier_entry"].focus_set()
 
     def _tab_changed(self, _event=None) -> None:
+        if not self.library_container.winfo_manager():
+            return
         selected = self.notebook.index(self.notebook.select())
         self.active_type = "book" if selected == 0 else "vinyl"
         self.title("Personal Library — Add a Book" if self.active_type == "book" else "Personal Library — Add Vinyl")
@@ -1335,9 +1620,8 @@ class LibraryManager(tk.Tk):
     def _save_success(self, media_type: str) -> None:
         self._clear_form(media_type)
         item_name = "Book" if media_type == "book" else "Vinyl"
-        self.forms[media_type]["status"].set(
-            f"{item_name} added to library. Remember to push changes to GitHub for the additions to be live online."
-        )
+        self.forms[media_type]["status"].set(f"{item_name} added to the local catalog.")
+        self._mark_repository_changes_pending()
 
 
 if __name__ == "__main__":
