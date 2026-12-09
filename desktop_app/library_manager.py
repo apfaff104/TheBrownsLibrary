@@ -11,6 +11,7 @@ import sys
 import threading
 import tkinter as tk
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tkinter import messagebox, ttk
 from urllib.error import HTTPError, URLError
@@ -216,7 +217,19 @@ def normalize_header(value: str) -> str:
 
 
 def clean_isbn(value: str) -> str:
-    return re.sub(r"[\s-]", "", value).upper()
+    compact = re.sub(r"\s+", "", value).upper()
+    scientific_match = re.fullmatch(r"\d+(?:\.\d+)?E([+-]?\d{1,2})", compact)
+    if scientific_match:
+        if abs(int(scientific_match.group(1))) > 20:
+            return compact
+        try:
+            number = Decimal(compact)
+        except InvalidOperation:
+            return compact
+        if number.is_finite() and number == number.to_integral_value():
+            return format(number, "f").split(".", maxsplit=1)[0]
+        return compact
+    return compact.replace("-", "")
 
 
 def normalize_item_identifier(value: str, item_type: str) -> str:
@@ -226,7 +239,7 @@ def normalize_item_identifier(value: str, item_type: str) -> str:
     pattern = r"(?:\d{10}|\d{13}|\d{9}X)" if item_type == "book" else r"\d{8,14}"
     if not re.fullmatch(pattern, identifier):
         description = "a full 10- or 13-character ISBN" if item_type == "book" else "an 8- to 14-digit UPC"
-        raise ValueError(f"Enter {description}; scientific notation is not accepted.")
+        raise ValueError(f"Enter {description}.")
     return identifier
 
 

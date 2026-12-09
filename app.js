@@ -180,6 +180,23 @@ function normalizeHeader(value) {
   return value.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+function normalizeIdentifier(value) {
+  const compact = value.replace(/\s/g, "").toUpperCase();
+  const match = compact.match(/^(\d+(?:\.\d+)?)[E]([+-]?\d+)$/);
+  if (!match) return compact.replace(/-/g, "");
+
+  const exponent = Number(match[2]);
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 20) return compact;
+  const [integerPart, fractionPart = ""] = match[1].split(".");
+  const digits = integerPart + fractionPart;
+  const decimalPosition = integerPart.length + exponent;
+  if (decimalPosition <= 0) return /^0+$/.test(digits) ? "0" : compact;
+  if (/[1-9]/.test(digits.slice(decimalPosition))) return compact;
+  const wholeNumber = (digits.slice(0, decimalPosition) + "0".repeat(Math.max(0, decimalPosition - digits.length)))
+    .replace(/^0+(?=\d)/, "");
+  return wholeNumber || "0";
+}
+
 function readItems(csv) {
   const [headerRow, ...rows] = parseCsv(csv);
   if (!headerRow) throw new Error("The CSV is empty or has no header row.");
@@ -196,7 +213,7 @@ function readItems(csv) {
     return {
       type,
       title: value(row, "Book Title"),
-      isbn: value(row, "ISBN"),
+      isbn: normalizeIdentifier(value(row, "ISBN")),
       cover: type === "vinyl" ? value(row, "Vinyl cover image") || value(row, "Book cover image") : value(row, "Book cover image"),
       pages: value(row, "page length"),
       shelf: value(row, "Bookshelf"),
