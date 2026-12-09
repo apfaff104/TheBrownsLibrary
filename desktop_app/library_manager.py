@@ -736,7 +736,11 @@ class LibraryManager(tk.Tk):
             foreground=[("active", GRANITE)],
         )
         style.configure("Submit.TButton", background=TERRACOTTA_CLAY, foreground=FLORAL_WHITE, padding=(12, 8), borderwidth=0)
-        style.map("Submit.TButton", background=[("pressed", "#743d3a"), ("active", "#804742")])
+        style.map(
+            "Submit.TButton",
+            background=[("disabled", "#E7D6D5"), ("pressed", "#743d3a"), ("active", "#804742")],
+            foreground=[("disabled", FLORAL_WHITE)],
+        )
         style.configure("Return.TButton", background=DUSTY_OLIVE, foreground=FLORAL_WHITE, padding=(10, 6), borderwidth=0)
         style.map("Return.TButton", background=[("pressed", GRANITE), ("active", "#49614a")])
         style.configure("FormTitle.TLabel", font=("Georgia", 16, "bold"), foreground=GRANITE)

@@ -266,6 +266,7 @@ function normalizeGenre(value) {
 }
 
 function renderList() {
+  list.classList.toggle("vinyl-list", activeType === "vinyl");
   const query = searchInput.value.trim().toLocaleLowerCase();
   const searchableFields = activeType === "vinyl"
     ? ["title", "isbn", "artist", "year", "label", "format", "genre", "shelf", "notes", "tags"]
@@ -316,7 +317,7 @@ function renderList() {
       checkoutBanner.alt = "Checked out";
       checkoutBanner.loading = "lazy";
       checkoutBanner.addEventListener("error", () => { checkoutBanner.hidden = true; }, { once: true });
-      coverFrame.append(checkoutBanner);
+      link.append(checkoutBanner);
     }
     link.append(coverFrame);
     const title = document.createElement("span");

@@ -336,9 +336,11 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
   overscroll-behavior: contain;
   list-style: none;
 }
+.vinyl-list { grid-template-columns: repeat(auto-fill, minmax(232.5px, 1fr)); }
 
 .book-card { min-width: 0; }
 .book-link {
+  position: relative;
   display: grid;
   gap: .65rem;
   height: 100%;
@@ -360,6 +362,7 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
   overflow: hidden;
   background: #eee9dc;
 }
+.vinyl-list .book-cover-frame { aspect-ratio: 1; }
 .book-cover {
   display: block;
   width: 100%;
@@ -372,8 +375,8 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
   z-index: 1;
   top: .5rem;
   left: 50%;
-  width: 90%;
-  max-width: 170px;
+  width: 100%;
+  max-width: 200px;
   height: auto;
   transform: translateX(-50%);
   pointer-events: none;
