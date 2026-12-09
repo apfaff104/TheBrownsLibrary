@@ -24,7 +24,11 @@
 
   <div id="library-site" hidden>
   <header class="site-header">
-    <a class="site-title" href="./" aria-label="Ex Libris the Brown Family home">Ex Libris the Brown Family</a>
+    <div class="site-header__actions">
+      <a class="site-title" href="./" aria-label="Ex Libris the Brown Family home">Ex Libris the Brown Family</a>
+      <button id="visual-toggle-button" class="visual-mode-button" type="button">Browse the Library Visually</button>
+      <button id="visual-back-button" class="visual-mode-button visual-back-button" type="button" hidden>Back</button>
+    </div>
     <p id="book-count" class="book-count" aria-live="polite">Loading library…</p>
   </header>
 
@@ -71,6 +75,16 @@
         <input id="request-email" name="email" type="email" autocomplete="email" required>
         <button class="request-submit-button" type="submit">Draft an Email Request</button>
       </form>
+    </section>
+
+    <section id="visual-library-view" aria-label="Visual library browser" hidden>
+      <div class="visual-library-stage">
+        <div id="visual-image-frame" class="visual-image-frame">
+          <img id="visual-library-image" class="visual-library-image" src="Assets/visuallib.png" alt="Visual map of the library" draggable="false">
+          <button id="visual-vinyl-hotspot" class="visual-map-hotspot" type="button" aria-label="Open the vinyls visual"></button>
+          <button id="visual-books-hotspot" class="visual-map-hotspot" type="button" aria-label="Open the books visual"></button>
+        </div>
+      </div>
     </section>
   </main>
   <div class="site-mark" aria-hidden="true">

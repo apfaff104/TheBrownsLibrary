@@ -26,6 +26,43 @@ const vinylSortOptions = [
   ["year-desc", "Year (newest)"],
   ["year-asc", "Year (oldest)"],
 ];
+const shelfRegions = [
+  { shelf: 1, x: 800, y: 420, width: 553, height: 256 },
+  { shelf: 2, x: 800, y: 725, width: 553, height: 253 },
+  { shelf: 3, x: 800, y: 1025, width: 553, height: 261 },
+  { shelf: 4, x: 800, y: 1330, width: 553, height: 202 },
+  { shelf: 5, x: 800, y: 1576, width: 553, height: 200 },
+  { shelf: 6, x: 800, y: 1819, width: 553, height: 340 },
+  { shelf: 7, x: 1475, y: 420, width: 553, height: 208 },
+  { shelf: 8, x: 1475, y: 680, width: 553, height: 214 },
+  { shelf: 9, x: 1475, y: 945, width: 553, height: 336 },
+  { shelf: 10, x: 1475, y: 1330, width: 553, height: 256 },
+  { shelf: 11, x: 1475, y: 1627, width: 553, height: 256 },
+  { shelf: 12, x: 1475, y: 1924, width: 553, height: 235 },
+  { shelf: 13, x: 2142, y: 420, width: 553, height: 256 },
+  { shelf: 14, x: 2142, y: 725, width: 553, height: 253 },
+  { shelf: 15, x: 2142, y: 1025, width: 553, height: 261 },
+  { shelf: 16, x: 2142, y: 1330, width: 553, height: 310 },
+  { shelf: 17, x: 2142, y: 1684, width: 553, height: 193 },
+  { shelf: 18, x: 2142, y: 1924, width: 553, height: 235 },
+  { shelf: 19, x: 2814, y: 420, width: 553, height: 307 },
+  { shelf: 20, x: 2814, y: 776, width: 553, height: 202 },
+  { shelf: 21, x: 2814, y: 1022, width: 553, height: 261 },
+  { shelf: 22, x: 2814, y: 1330, width: 553, height: 256 },
+  { shelf: 23, x: 2814, y: 1633, width: 553, height: 256 },
+  { shelf: 24, x: 2814, y: 1927, width: 553, height: 235 },
+];
+const genreRegions = [
+  { genre: "Christmas", x: 1141, y: 370, width: 546, height: 187 },
+  { genre: "Other Seasonal", x: 1735, y: 473, width: 546, height: 187 },
+  { genre: "Other", x: 1141, y: 578, width: 546, height: 187 },
+  { genre: "Vintage Vocals", x: 1735, y: 677, width: 546, height: 187 },
+  { genre: "Christian Contemporary", x: 1141, y: 780, width: 546, height: 187 },
+  { genre: "Film", x: 2376, y: 370, width: 546, height: 187 },
+  { genre: "Dance", x: 2970, y: 473, width: 546, height: 187 },
+  { genre: "Jazz", x: 2376, y: 578, width: 546, height: 187 },
+  { genre: "Classical", x: 2970, y: 677, width: 546, height: 187 },
+];
 
 const listView = document.querySelector("#library-view");
 const detailView = document.querySelector("#detail-view");
@@ -49,9 +86,58 @@ const passwordForm = document.querySelector("#password-form");
 const passwordInput = document.querySelector("#password-input");
 const passwordError = document.querySelector("#password-error");
 const librarySite = document.querySelector("#library-site");
+const visualToggleButton = document.querySelector("#visual-toggle-button");
+const visualBackButton = document.querySelector("#visual-back-button");
+const visualLibraryView = document.querySelector("#visual-library-view");
+const visualLibraryStage = document.querySelector(".visual-library-stage");
+const visualImageFrame = document.querySelector("#visual-image-frame");
+const visualLibraryImage = document.querySelector("#visual-library-image");
+const visualVinylHotspot = document.querySelector("#visual-vinyl-hotspot");
+const visualBooksHotspot = document.querySelector("#visual-books-hotspot");
+
+function trackVisualHotspotPointer(button) {
+  button.addEventListener("pointermove", (event) => {
+    const bounds = button.getBoundingClientRect();
+    button.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
+    button.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
+  });
+}
+
+trackVisualHotspotPointer(visualVinylHotspot);
+trackVisualHotspotPointer(visualBooksHotspot);
+const shelfHotspots = shelfRegions.map((region) => {
+  const button = document.createElement("button");
+  button.className = "visual-map-hotspot";
+  button.type = "button";
+  trackVisualHotspotPointer(button);
+  button.setAttribute("aria-label", `Browse books on shelf ${region.shelf}`);
+  button.title = `Shelf ${region.shelf}`;
+  button.hidden = true;
+  button.addEventListener("click", () => openShelfCatalog(region.shelf));
+  visualImageFrame.append(button);
+  return { button, region };
+});
+const genreHotspots = genreRegions.map((region) => {
+  const button = document.createElement("button");
+  button.className = "visual-map-hotspot";
+  button.type = "button";
+  trackVisualHotspotPointer(button);
+  button.setAttribute("aria-label", `Browse ${region.genre} vinyls`);
+  button.title = region.genre;
+  button.hidden = true;
+  button.addEventListener("click", () => openGenreCatalog(region.genre));
+  visualImageFrame.append(button);
+  return { button, region };
+});
 let items = [];
 let activeType = "book";
+let activeShelf = null;
+let activeGenre = null;
+let isShelfCatalogMode = false;
+let isGenreCatalogMode = false;
 let currentRequestIndex = null;
+let isVisualMode = false;
+let visualSubview = null;
 
 function parseCsv(text) {
   const rows = [];
@@ -174,13 +260,24 @@ function makeBorrowRequestButton(index) {
   return panel;
 }
 
+function normalizeGenre(value) {
+  const genre = value.trim().toLocaleLowerCase().replace(/[^a-z0-9]/g, "");
+  return genre === "othersesonal" ? "otherseasonal" : genre;
+}
+
 function renderList() {
   const query = searchInput.value.trim().toLocaleLowerCase();
   const searchableFields = activeType === "vinyl"
     ? ["title", "isbn", "artist", "year", "label", "format", "genre", "shelf", "notes", "tags"]
     : ["title", "isbn", "shelf", "summary", "notes", "tags"];
   const collection = items.map((item, index) => ({ item, index })).filter(({ item }) => item.type === activeType);
-  const filtered = collection.filter(({ item }) =>
+  const shelfCollection = activeShelf === null
+    ? collection
+    : collection.filter(({ item }) => item.shelf.trim() === String(activeShelf));
+  const genreCollection = activeGenre === null
+    ? shelfCollection
+    : shelfCollection.filter(({ item }) => normalizeGenre(item.genre) === normalizeGenre(activeGenre));
+  const filtered = genreCollection.filter(({ item }) =>
     searchableFields.some((key) => item[key].toLocaleLowerCase().includes(query)));
 
   const sortBy = sortSelect.value;
@@ -233,10 +330,19 @@ function renderList() {
   }
 
   const name = activeType === "vinyl" ? "vinyl record" : "book";
-  const totalLabel = `${collection.length} ${name}${collection.length === 1 ? "" : "s"}`;
+  const filterLabel = activeShelf !== null
+    ? ` on shelf ${activeShelf}`
+    : activeGenre !== null
+      ? ` in ${activeGenre}`
+      : "";
+  const totalLabel = `${genreCollection.length} ${name}${genreCollection.length === 1 ? "" : "s"}${filterLabel}`;
   statusMessage.textContent = filtered.length
     ? `Showing ${filtered.length} of ${totalLabel}.`
-    : `No ${activeType === "vinyl" ? "vinyl records" : "books"} match your search.`;
+    : activeShelf !== null
+      ? `No books on shelf ${activeShelf} match your search.`
+      : activeGenre !== null
+        ? `No ${activeGenre} vinyl records match your search.`
+        : `No ${activeType === "vinyl" ? "vinyl records" : "books"} match your search.`;
   bookCount.textContent = totalLabel;
 }
 
@@ -348,7 +454,11 @@ function setCollection(type) {
   }
   libraryHeading.textContent = activeType === "vinyl" ? "Vinyl records" : "Books";
 
-  const options = activeType === "vinyl" ? vinylSortOptions : bookSortOptions;
+  const options = activeType === "vinyl"
+    ? vinylSortOptions
+    : isShelfCatalogMode
+      ? bookSortOptions.filter(([value]) => value !== "shelf-asc")
+      : bookSortOptions;
   const previousValue = sortSelect.value;
   sortSelect.replaceChildren(...options.map(([value, label]) => {
     const option = document.createElement("option");
@@ -360,6 +470,16 @@ function setCollection(type) {
 }
 
 function changeCollection(type) {
+  if (isShelfCatalogMode || isGenreCatalogMode) {
+    isShelfCatalogMode = false;
+    isGenreCatalogMode = false;
+    activeShelf = null;
+    activeGenre = null;
+    visualToggleButton.textContent = "Browse the Library Visually";
+    visualBackButton.textContent = "Back";
+    visualBackButton.hidden = true;
+    window.history.replaceState({}, "", window.location.pathname);
+  }
   setCollection(type);
   if (!detailView.hidden || !requestView.hidden) {
     window.history.replaceState({}, "", window.location.pathname);
@@ -392,6 +512,239 @@ function syncRoute() {
   document.title = SITE_NAME;
   renderList();
 }
+
+function fitVisualImage() {
+  if (!isVisualMode || !visualLibraryImage.naturalWidth || !visualLibraryImage.naturalHeight) return;
+  const availableWidth = visualLibraryStage.clientWidth;
+  const availableHeight = visualLibraryStage.clientHeight;
+  if (!availableWidth || !availableHeight) return;
+
+  const scale = Math.min(
+    availableWidth / visualLibraryImage.naturalWidth,
+    availableHeight / visualLibraryImage.naturalHeight,
+  );
+  visualImageFrame.style.width = `${visualLibraryImage.naturalWidth * scale}px`;
+  visualImageFrame.style.height = `${visualLibraryImage.naturalHeight * scale}px`;
+  const regions = [
+    [visualVinylHotspot, { x: 55, y: 1705, width: 583, height: 550 }],
+    [visualBooksHotspot, { x: 679, y: 53, width: 2820, height: 2200 }],
+    ...shelfHotspots.map(({ button, region }) => [button, region]),
+    ...genreHotspots.map(({ button, region }) => [button, region]),
+  ];
+  for (const [hotspot, region] of regions) {
+    hotspot.style.left = `${(region.x / visualLibraryImage.naturalWidth) * 100}%`;
+    hotspot.style.top = `${(region.y / visualLibraryImage.naturalHeight) * 100}%`;
+    hotspot.style.width = `${(region.width / visualLibraryImage.naturalWidth) * 100}%`;
+    hotspot.style.height = `${(region.height / visualLibraryImage.naturalHeight) * 100}%`;
+  }
+}
+
+function setShelfHotspotsVisible(visible) {
+  for (const { button } of shelfHotspots) button.hidden = !visible;
+}
+
+function setGenreHotspotsVisible(visible) {
+  for (const { button } of genreHotspots) button.hidden = !visible;
+}
+
+function showBaseVisual() {
+  visualSubview = null;
+  visualLibraryImage.src = "Assets/visuallib.png";
+  visualLibraryImage.alt = "Visual map of the library";
+  visualVinylHotspot.hidden = false;
+  visualBooksHotspot.hidden = false;
+  setShelfHotspotsVisible(false);
+  setGenreHotspotsVisible(false);
+  visualBackButton.textContent = "Back";
+  visualBackButton.hidden = true;
+  requestAnimationFrame(fitVisualImage);
+}
+
+function showVinylVisual() {
+  if (!isVisualMode || visualSubview === "vinyls") return;
+  visualSubview = "vinyls";
+  visualLibraryImage.src = "Assets/visuallib_vinyls.png";
+  visualLibraryImage.alt = "Visual map of the vinyl collection";
+  visualVinylHotspot.hidden = true;
+  visualBooksHotspot.hidden = true;
+  setShelfHotspotsVisible(false);
+  setGenreHotspotsVisible(true);
+  visualBackButton.textContent = "Back";
+  visualBackButton.hidden = false;
+  requestAnimationFrame(fitVisualImage);
+}
+
+function showBooksVisual() {
+  if (!isVisualMode || visualSubview === "books") return;
+  visualSubview = "books";
+  visualLibraryImage.src = "Assets/visuallib_books.png";
+  visualLibraryImage.alt = "Visual map of the book collection";
+  visualVinylHotspot.hidden = false;
+  visualBooksHotspot.hidden = true;
+  setShelfHotspotsVisible(true);
+  setGenreHotspotsVisible(false);
+  visualBackButton.textContent = "Back";
+  visualBackButton.hidden = false;
+  requestAnimationFrame(fitVisualImage);
+}
+
+function openShelfCatalog(shelfNumber) {
+  if (!isVisualMode || visualSubview !== "books") return;
+  isVisualMode = false;
+  isShelfCatalogMode = true;
+  isGenreCatalogMode = false;
+  activeShelf = String(shelfNumber);
+  activeGenre = null;
+  librarySite.classList.remove("is-visual-mode");
+  visualToggleButton.textContent = "Return to FULL Catalog View";
+  visualBackButton.textContent = "Back to Visual Library";
+  visualBackButton.hidden = false;
+  visualLibraryView.hidden = true;
+  visualVinylHotspot.hidden = true;
+  visualBooksHotspot.hidden = true;
+  setShelfHotspotsVisible(false);
+  setGenreHotspotsVisible(false);
+  listView.hidden = false;
+  detailView.hidden = true;
+  requestView.hidden = true;
+  currentRequestIndex = null;
+  window.history.replaceState({}, "", window.location.pathname);
+  setCollection("book");
+  libraryHeading.textContent = `Books on Shelf ${activeShelf}`;
+  document.title = `Shelf ${activeShelf} · ${SITE_NAME}`;
+  renderList();
+}
+
+function openGenreCatalog(genre) {
+  if (!isVisualMode || visualSubview !== "vinyls") return;
+  isVisualMode = false;
+  isShelfCatalogMode = false;
+  isGenreCatalogMode = true;
+  activeShelf = null;
+  activeGenre = genre;
+  librarySite.classList.remove("is-visual-mode");
+  visualToggleButton.textContent = "Return to FULL Catalog View";
+  visualBackButton.textContent = "Back to Visual Library";
+  visualBackButton.hidden = false;
+  visualLibraryView.hidden = true;
+  visualVinylHotspot.hidden = true;
+  visualBooksHotspot.hidden = true;
+  setShelfHotspotsVisible(false);
+  setGenreHotspotsVisible(false);
+  listView.hidden = false;
+  detailView.hidden = true;
+  requestView.hidden = true;
+  currentRequestIndex = null;
+  window.history.replaceState({}, "", window.location.pathname);
+  setCollection("vinyl");
+  libraryHeading.textContent = `Vinyls — ${genre}`;
+  document.title = `${genre} Vinyls · ${SITE_NAME}`;
+  renderList();
+}
+
+function returnToVisualLibrary() {
+  if (!isShelfCatalogMode && !isGenreCatalogMode) return;
+  const returnSubview = isGenreCatalogMode ? "vinyls" : "books";
+  isShelfCatalogMode = false;
+  isGenreCatalogMode = false;
+  activeShelf = null;
+  activeGenre = null;
+  isVisualMode = true;
+  visualSubview = null;
+  librarySite.classList.add("is-visual-mode");
+  visualToggleButton.textContent = "Return to Catalog View";
+  visualBackButton.textContent = "Back";
+  visualBackButton.hidden = false;
+  listView.hidden = true;
+  detailView.hidden = true;
+  requestView.hidden = true;
+  visualLibraryView.hidden = false;
+  window.history.replaceState({}, "", window.location.pathname);
+  document.title = `Visual Library · ${SITE_NAME}`;
+  if (returnSubview === "vinyls") showVinylVisual();
+  else showBooksVisual();
+}
+
+function returnToFullCatalogView() {
+  if (!isShelfCatalogMode && !isGenreCatalogMode) return;
+  const returnCollection = isGenreCatalogMode ? "vinyl" : "book";
+  isShelfCatalogMode = false;
+  isGenreCatalogMode = false;
+  activeShelf = null;
+  activeGenre = null;
+  isVisualMode = false;
+  visualSubview = null;
+  librarySite.classList.remove("is-visual-mode");
+  visualToggleButton.textContent = "Browse the Library Visually";
+  visualBackButton.textContent = "Back";
+  visualBackButton.hidden = true;
+  visualLibraryView.hidden = true;
+  searchInput.value = "";
+  visualVinylHotspot.hidden = false;
+  visualBooksHotspot.hidden = false;
+  setShelfHotspotsVisible(false);
+  setGenreHotspotsVisible(false);
+  listView.hidden = false;
+  detailView.hidden = true;
+  requestView.hidden = true;
+  currentRequestIndex = null;
+  window.history.replaceState({}, "", window.location.pathname);
+  setCollection(returnCollection);
+  document.title = SITE_NAME;
+  renderList();
+}
+
+function enterVisualMode() {
+  isShelfCatalogMode = false;
+  isGenreCatalogMode = false;
+  activeShelf = null;
+  activeGenre = null;
+  isVisualMode = true;
+  librarySite.classList.add("is-visual-mode");
+  visualToggleButton.textContent = "Return to Catalog View";
+  listView.hidden = true;
+  detailView.hidden = true;
+  requestView.hidden = true;
+  visualLibraryView.hidden = false;
+  document.title = `Visual Library · ${SITE_NAME}`;
+  showBaseVisual();
+}
+
+function returnToCatalogView() {
+  isVisualMode = false;
+  isShelfCatalogMode = false;
+  isGenreCatalogMode = false;
+  activeShelf = null;
+  activeGenre = null;
+  visualSubview = null;
+  librarySite.classList.remove("is-visual-mode");
+  visualToggleButton.textContent = "Browse the Library Visually";
+  visualLibraryView.hidden = true;
+  visualBackButton.textContent = "Back";
+  visualBackButton.hidden = true;
+  visualVinylHotspot.hidden = false;
+  visualBooksHotspot.hidden = false;
+  setShelfHotspotsVisible(false);
+  setGenreHotspotsVisible(false);
+  setCollection(activeType);
+  syncRoute();
+}
+
+visualToggleButton.addEventListener("click", () => {
+  if (isVisualMode) returnToCatalogView();
+  else if (isShelfCatalogMode || isGenreCatalogMode) returnToFullCatalogView();
+  else enterVisualMode();
+});
+visualBackButton.addEventListener("click", () => {
+  if (isShelfCatalogMode || isGenreCatalogMode) returnToVisualLibrary();
+  else showBaseVisual();
+});
+visualVinylHotspot.addEventListener("click", showVinylVisual);
+visualBooksHotspot.addEventListener("click", showBooksVisual);
+visualLibraryImage.addEventListener("load", fitVisualImage);
+window.addEventListener("resize", fitVisualImage);
+const visualStageObserver = new ResizeObserver(fitVisualImage);
+visualStageObserver.observe(visualLibraryStage);
 
 list.addEventListener("click", (event) => {
   const link = event.target.closest("a[data-item-index]");
