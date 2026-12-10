@@ -1,4 +1,4 @@
-"""Scan ISBNs, review book details, and append approved books to the local catalogue."""
+"""Manage book entries and import or manually add vinyl to the local catalogue."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ import webbrowser
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 APP_DIRECTORY = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CREDENTIALS_FILE = APP_DIRECTORY / "credentials.json"
@@ -94,6 +94,7 @@ VINYL_FIELDS = [
     ("artist", "Artist"),
     ("year", "Year"),
     ("label", "Label"),
+    ("catalog_number", "Catalog#"),
     ("format", "Format"),
     ("genre", "Genre"),
     ("disk_count", "Number of disks"),
@@ -123,6 +124,7 @@ CSV_HEADERS = ["Type"] + [label for _key, label in FIELDS] + [
     "Artist",
     "Year",
     "Label",
+    "Catalog#",
     "Format",
     "Genre",
     "Discogs URL",
@@ -581,77 +583,6 @@ def find_book_by_isbn(isbn: str) -> dict[str, str] | None:
     return None
 
 
-def get_discogs_user_token() -> str:
-    try:
-        credentials = json.loads(CREDENTIALS_FILE.read_text(encoding="utf-8"))
-        token = credentials["discogs_user_token"]
-    except (KeyError, OSError, TypeError, json.JSONDecodeError) as error:
-        raise ValueError(
-            f"{CREDENTIALS_FILE} must contain a discogs_user_token value."
-        ) from error
-    if not isinstance(token, str) or not token.strip():
-        raise ValueError(f"{CREDENTIALS_FILE} must contain a non-empty discogs_user_token.")
-    return token.strip()
-
-
-def discogs_request_json(url: str) -> dict:
-    request = Request(
-        url,
-        headers={
-            "Authorization": f"Discogs token={get_discogs_user_token()}",
-            "User-Agent": "TheBrownsLibrary/1.0",
-        },
-    )
-    with urlopen(request, timeout=20) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def search_discogs_by_barcode(barcode: str) -> list[dict[str, str]]:
-    query = urlencode({"barcode": barcode, "type": "release", "per_page": 10})
-    payload = discogs_request_json(f"https://api.discogs.com/database/search?{query}")
-    results = []
-    for result in payload.get("results", []):
-        if not result.get("id"):
-            continue
-        results.append({
-            "id": str(result["id"]),
-            "title": str(result.get("title", "Untitled release")),
-            "year": str(result.get("year", "")),
-            "country": str(result.get("country", "")),
-            "format": ", ".join(result.get("format", [])),
-        })
-    return results
-
-
-def get_discogs_release(release_id: str, barcode: str) -> dict[str, str]:
-    payload = discogs_request_json(f"https://api.discogs.com/releases/{quote(release_id, safe='')}")
-    artists = [artist.get("name", "") for artist in payload.get("artists", [])]
-    labels = [label.get("name", "") for label in payload.get("labels", [])]
-    format_parts = []
-    for format_info in payload.get("formats", []):
-        if format_info.get("name"):
-            format_parts.append(format_info["name"])
-        format_parts.extend(format_info.get("descriptions", []))
-    images = payload.get("images", [])
-    cover = next(
-        (image.get("uri", "") for image in images if image.get("type") == "primary" and image.get("uri")),
-        next((image.get("uri", "") for image in images if image.get("uri")), ""),
-    )
-    return {
-        "identifier": barcode,
-        "title": str(payload.get("title", "")),
-        "artist": ", ".join(artists),
-        "year": str(payload.get("year", "")),
-        "label": ", ".join(labels),
-        "format": ", ".join(dict.fromkeys(format_parts)),
-        "genre": "",
-        "discogs_url": str(payload.get("uri", "")),
-        "vinyl_cover": cover,
-        "shelf": "",
-        "notes": "",
-        "tags": "",
-    }
-
 
 def ensure_csv_schema() -> list[str]:
     with CSV_LOCK:
@@ -758,6 +689,7 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
         "Artist": values.get("artist", ""),
         "Year": values.get("year", ""),
         "Label": values.get("label", ""),
+        "Catalog#": values.get("catalog_number", ""),
         "Format": values.get("format", ""),
         "Genre": values.get("genre", ""),
         "Discogs URL": values.get("discogs_url", ""),
@@ -778,6 +710,113 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
             row_values,
             reuse_first_blank=True,
         )
+
+
+def discogs_release_id(value: str) -> str:
+    value = value.strip()
+    if value.isdigit():
+        return value
+    match = re.search(r"(?:^|/)releases?/([0-9]+)(?:[-/?#]|$)", value, re.IGNORECASE)
+    return match.group(1) if match else ""
+
+
+def import_discogs_collection_csv(export_path: str | Path) -> dict[str, int]:
+    source_fields = {
+        "catalog": "Catalog#",
+        "artist": "Artist",
+        "title": "Book Title",
+        "label": "Label",
+        "format": "Format",
+        "released": "Year",
+        "collectionvinylcoverimage": "Vinyl cover image",
+        "collectiongenre1": "Genre",
+        "collectionnotes": "Notes",
+    }
+    with Path(export_path).open("r", newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
+        source_headers = {normalize_header(header) for header in (reader.fieldnames or [])}
+        required_fields = {"title", "artist", "releaseid"}
+        missing_fields = sorted(required_fields - source_headers)
+        if missing_fields:
+            raise ValueError(
+                "The Discogs CSV is missing required columns: " + ", ".join(missing_fields)
+            )
+
+        imported_rows = []
+        for line_number, source_row in enumerate(reader, start=2):
+            if None in source_row:
+                raise ValueError(f"The Discogs CSV has extra fields on row {line_number}.")
+            source_values = {
+                normalize_header(header): (value or "").strip()
+                for header, value in source_row.items()
+                if header
+            }
+            if not source_values.get("title"):
+                raise ValueError(f"The Discogs CSV has no Title on row {line_number}.")
+            release_id = source_values.get("releaseid", "")
+            if not release_id.isdigit():
+                raise ValueError(
+                    f"The Discogs CSV has no numeric release_id on row {line_number}."
+                )
+
+            library_values = {
+                "Type": "Vinyl",
+                "Discogs URL": f"https://www.discogs.com/release/{release_id}",
+            }
+            for source_field, library_field in source_fields.items():
+                value = source_values.get(source_field, "")
+                if library_field == "Year" and value == "0":
+                    value = ""
+                if value:
+                    library_values[library_field] = value
+            for side in "ABCDEFGH":
+                value = source_values.get(f"collectionside{side.lower()}", "")
+                if value:
+                    library_values[f"side_{side}"] = value
+            imported_rows.append((release_id, library_values))
+
+    headers = ensure_csv_schema()
+    counts = {"added": 0, "updated": 0, "unchanged": 0}
+    with CSV_LOCK:
+        with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as catalog:
+            reader = csv.DictReader(catalog)
+            fieldnames = reader.fieldnames or headers
+            existing_rows = [
+                _normalize_csv_row(row, fieldnames)
+                for row in reader
+                if _csv_row_has_data(row)
+            ]
+
+        rows_by_release_id: dict[str, list[dict[str, str]]] = {}
+        for row in existing_rows:
+            if (row.get("Type") or "Book").strip().casefold() != "vinyl":
+                continue
+            release_id = discogs_release_id(row.get("Discogs URL", ""))
+            if release_id:
+                rows_by_release_id.setdefault(release_id, []).append(row)
+
+        for release_id, values in imported_rows:
+            matches = rows_by_release_id.get(release_id)
+            if matches:
+                changed = False
+                for row in matches:
+                    for field, value in values.items():
+                        if value and row.get(field, "") != value:
+                            row[field] = value
+                            changed = True
+                counts["updated" if changed else "unchanged"] += 1
+                continue
+
+            new_row = {header: "" for header in fieldnames}
+            new_row.update(values)
+            existing_rows.append(new_row)
+            rows_by_release_id[release_id] = [new_row]
+            counts["added"] += 1
+
+        if counts["added"] or counts["updated"]:
+            _replace_csv_rows_unlocked(CSV_FILE, fieldnames, existing_rows)
+
+    return counts
 
 
 class LibraryManager(tk.Tk):
@@ -1422,24 +1461,40 @@ class LibraryManager(tk.Tk):
 
     def _build_media_form(self, page: ttk.Frame, media_type: str) -> None:
         page.columnconfigure(1, weight=1)
-        prompt = "Scan or enter ISBN" if media_type == "book" else "Scan or enter vinyl barcode / UPC"
-        ttk.Label(page, text=prompt).grid(row=0, column=0, sticky="w", padx=(0, 12), pady=6)
-        identifier_entry = ttk.Entry(page)
-        identifier_entry.grid(row=0, column=1, sticky="ew", pady=6)
-        lookup_button = ttk.Button(
-            page,
-            text="Look up",
-            command=lambda item_type=media_type: self._scan_identifier(item_type),
-        )
-        lookup_button.grid(row=0, column=2, padx=(8, 0), pady=6)
+        identifier_entry = None
+        load_csv_button = None
+        entries: dict[str, tk.Widget] = {}
+        if media_type == "book":
+            ttk.Label(page, text="Scan or enter ISBN").grid(
+                row=0, column=0, sticky="w", padx=(0, 12), pady=6
+            )
+            identifier_entry = ttk.Entry(page)
+            identifier_entry.grid(row=0, column=1, sticky="ew", pady=6)
+            lookup_button = ttk.Button(
+                page,
+                text="Look up",
+                command=lambda: self._scan_identifier("book"),
+            )
+            lookup_button.grid(row=0, column=2, padx=(8, 0), pady=6)
 
-        def invoke_lookup(_event=None):
-            lookup_button.invoke()
-            return "break"
+            def invoke_lookup(_event=None):
+                lookup_button.invoke()
+                return "break"
 
-        identifier_entry.bind("<Return>", invoke_lookup)
+            identifier_entry.bind("<Return>", invoke_lookup)
+            entries["identifier"] = identifier_entry
+            status_message = "Enter an ISBN and look it up."
+        else:
+            load_csv_button = ttk.Button(
+                page,
+                text="Load Discogs CSV",
+                command=self._select_discogs_csv,
+            )
+            load_csv_button.grid(row=0, column=0, columnspan=3, sticky="w", pady=6)
+            self.repository_action_buttons.append(load_csv_button)
+            status_message = "Load a Discogs collection CSV, or choose Enter manually."
 
-        status = tk.StringVar(value="Enter an ISBN and look it up." if media_type == "book" else "Enter a barcode and look it up.")
+        status = tk.StringVar(value=status_message)
         manual_button = ttk.Button(
             page,
             text="Enter manually",
@@ -1451,7 +1506,6 @@ class LibraryManager(tk.Tk):
             row=2, column=0, columnspan=4, sticky="w", pady=(12, 6)
         )
 
-        entries: dict[str, tk.Widget] = {"identifier": identifier_entry}
         if media_type == "vinyl":
             page.rowconfigure(3, weight=1)
             details_container = ttk.Frame(page)
@@ -1564,6 +1618,7 @@ class LibraryManager(tk.Tk):
         self.forms[media_type] = {
             "entries": entries,
             "identifier_entry": identifier_entry,
+            "load_csv_button": load_csv_button,
             "manual_button": manual_button,
             "details_container": details_container,
             "status": status,
@@ -1571,6 +1626,35 @@ class LibraryManager(tk.Tk):
         }
         if media_type == "vinyl":
             self._update_vinyl_track_fields()
+
+    def _select_discogs_csv(self) -> None:
+        selected_path = filedialog.askopenfilename(
+            parent=self,
+            title="Select Discogs collection export",
+            filetypes=(("CSV files", "*.csv"), ("All files", "*.*")),
+        )
+        if not selected_path:
+            return
+
+        form = self.forms["vinyl"]
+        load_button = form["load_csv_button"]
+        form["status"].set("Importing Discogs collection…")
+        load_button.configure(state="disabled")
+        try:
+            counts = import_discogs_collection_csv(selected_path)
+        except (csv.Error, OSError, ValueError) as error:
+            load_button.configure(state="normal")
+            form["status"].set("Discogs CSV import failed.")
+            messagebox.showerror("Could not import Discogs CSV", str(error), parent=self)
+            return
+
+        load_button.configure(state="normal")
+        form["status"].set(
+            f"Discogs CSV import complete: {counts['added']} added, "
+            f"{counts['updated']} updated, {counts['unchanged']} unchanged."
+        )
+        if counts["added"] or counts["updated"]:
+            self._mark_repository_changes_pending()
 
     def _update_vinyl_track_fields(self, _event=None) -> None:
         form = self.forms["vinyl"]
@@ -1591,7 +1675,9 @@ class LibraryManager(tk.Tk):
         self.library_container.pack(fill="both", expand=True)
         self.notebook.select(self.pages[media_type])
         self.geometry("800x260")
-        self.forms[media_type]["identifier_entry"].focus_set()
+        form = self.forms[media_type]
+        focus_widget = form["identifier_entry"] or form["load_csv_button"]
+        focus_widget.focus_set()
 
     def _tab_changed(self, _event=None) -> None:
         if not self.library_container.winfo_manager():
@@ -1677,10 +1763,8 @@ class LibraryManager(tk.Tk):
     def _scan_identifier(self, media_type: str, _event=None) -> None:
         form = self.forms[media_type]
         identifier = clean_isbn(form["identifier_entry"].get())
-        valid = bool(re.fullmatch(r"(?:\d{10}|\d{13}|\d{9}X)", identifier)) if media_type == "book" else bool(re.fullmatch(r"\d{8,14}", identifier))
-        if not valid:
-            prompt = "Enter a valid 10- or 13-character ISBN." if media_type == "book" else "Enter an 8- to 14-digit barcode / UPC."
-            form["status"].set(prompt)
+        if not re.fullmatch(r"(?:\d{10}|\d{13}|\d{9}X)", identifier):
+            form["status"].set("Enter a valid 10- or 13-character ISBN.")
             return
 
         self._set_value(media_type, "identifier", identifier)
@@ -1688,130 +1772,39 @@ class LibraryManager(tk.Tk):
             if key != "identifier":
                 self._set_value(media_type, key, "")
         self._hide_details(media_type)
-        prompt = "Looking up ISBN in Google Books…" if media_type == "book" else "Searching Discogs by barcode…"
-        form["status"].set(prompt)
+        form["status"].set("Looking up ISBN in Google Books…")
         threading.Thread(target=self._lookup_worker, args=(media_type, identifier), daemon=True).start()
 
     def _lookup_worker(self, media_type: str, identifier: str) -> None:
         try:
-            if media_type == "book":
-                item = find_book_by_isbn(identifier)
-                if item:
-                    item["identifier"] = item.get("isbn", identifier)
-                self.after(0, self._show_lookup_result, media_type, item, identifier)
-            else:
-                candidates = search_discogs_by_barcode(identifier)
-                self.after(0, self._show_discogs_matches, candidates, identifier)
+            item = find_book_by_isbn(identifier)
+            if item:
+                item["identifier"] = item.get("isbn", identifier)
+            self.after(0, self._show_lookup_result, media_type, item, identifier)
         except (HTTPError, URLError, TimeoutError, ValueError, OSError) as error:
             self.after(0, self._lookup_failed, media_type, str(error))
 
-    def _show_discogs_matches(self, candidates: list[dict[str, str]], barcode: str) -> None:
-        if not candidates:
-            self._show_lookup_result("vinyl", None, barcode)
-            return
-        if len(candidates) == 1:
-            release_id = candidates[0]["id"]
-        else:
-            release_id = self._choose_discogs_match(candidates)
-            if release_id is None:
-                self._show_manual_option("vinyl")
-                self.forms["vinyl"]["status"].set("Lookup cancelled. Choose Enter manually to enter the vinyl details.")
-                return
-        self.forms["vinyl"]["status"].set("Loading Discogs release details…")
-        threading.Thread(
-            target=self._discogs_release_worker,
-            args=(release_id, barcode),
-            daemon=True,
-        ).start()
-
-    def _choose_discogs_match(self, candidates: list[dict[str, str]]) -> str | None:
-        dialog = tk.Toplevel(self)
-        dialog.configure(background=FLORAL_WHITE)
-        dialog.title("Choose Discogs match")
-        dialog.transient(self)
-        dialog.resizable(True, True)
-        dialog.geometry("560x340")
-        result = {"release_id": None}
-        content = ttk.Frame(dialog, padding=14)
-        content.pack(fill="both", expand=True)
-        ttk.Label(content, text="More than one release matched this barcode. Choose the correct one:").pack(anchor="w", pady=(0, 8))
-        listbox = tk.Listbox(
-            content,
-            height=10,
-            exportselection=False,
-            background=SURFACE_WHITE,
-            foreground=GRANITE,
-            selectbackground=DUSTY_OLIVE,
-            selectforeground=FLORAL_WHITE,
-            highlightcolor=SUNLIT_CLAY,
-        )
-        listbox.pack(fill="both", expand=True)
-        for candidate in candidates:
-            details = [candidate["title"]]
-            if candidate["year"]:
-                details.append(candidate["year"])
-            if candidate["format"]:
-                details.append(candidate["format"])
-            if candidate["country"]:
-                details.append(candidate["country"])
-            listbox.insert("end", " — ".join(details))
-        if candidates:
-            listbox.selection_set(0)
-
-        def load_selection(_event=None) -> None:
-            selected = listbox.curselection()
-            if selected:
-                result["release_id"] = candidates[selected[0]]["id"]
-                dialog.destroy()
-
-        buttons = ttk.Frame(content)
-        buttons.pack(anchor="e", pady=(10, 0))
-        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=(8, 0))
-        ttk.Button(buttons, text="Load selection", command=load_selection).pack(side="right")
-        listbox.bind("<Double-Button-1>", load_selection)
-        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
-        dialog.bind("<Escape>", lambda _event: dialog.destroy())
-        dialog.grab_set()
-        self.wait_window(dialog)
-        return result["release_id"]
-
-    def _discogs_release_worker(self, release_id: str, barcode: str) -> None:
-        try:
-            item = get_discogs_release(release_id, barcode)
-            self.after(0, self._show_lookup_result, "vinyl", item, barcode)
-        except (HTTPError, URLError, TimeoutError, ValueError, OSError) as error:
-            self.after(0, self._lookup_failed, "vinyl", str(error))
-
     def _lookup_failed(self, media_type: str, error: str) -> None:
         self._show_manual_option(media_type)
-        service = "Google Books" if media_type == "book" else "Discogs"
-        self.forms[media_type]["status"].set(f"{service} lookup failed ({error}). You can enter the details manually.")
+        self.forms[media_type]["status"].set(
+            f"Google Books lookup failed ({error}). You can enter the details manually."
+        )
 
     def _show_lookup_result(self, media_type: str, item: dict[str, str] | None, identifier: str) -> None:
         form = self.forms[media_type]
         if item:
             values = dict(item)
             values["identifier"] = item.get("identifier", item.get("isbn", identifier))
-            if media_type == "vinyl":
-                detected_disk_count = max(
-                    (disk for key, disk in VINYL_TRACK_FIELD_DISKS.items() if values.get(key)),
-                    default=1,
-                )
-                values["disk_count"] = str(
-                    max(detected_disk_count, normalize_vinyl_disk_count(values.get("disk_count", "1")))
-                )
             for key in form["entries"]:
                 self._set_value(media_type, key, values.get(key, ""))
-            if media_type == "vinyl":
-                self._update_vinyl_track_fields()
             self._show_details(media_type)
-            service = "Google Books" if media_type == "book" else "Discogs"
-            form["status"].set(f"Found in {service}. Review and edit the details before saving.")
+            form["status"].set("Found in Google Books. Review and edit the details before saving.")
         else:
             self._set_value(media_type, "identifier", identifier)
             self._show_manual_option(media_type)
-            service = "Google Books" if media_type == "book" else "Discogs"
-            form["status"].set(f"No {service} match found. Choose Enter manually to add the details.")
+            form["status"].set(
+                "No Google Books match found. Choose Enter manually to add the details."
+            )
 
     def _clear_form(self, media_type: str) -> None:
         form = self.forms[media_type]
@@ -1821,8 +1814,13 @@ class LibraryManager(tk.Tk):
             self._set_value(media_type, "disk_count", "1")
             self._update_vinyl_track_fields()
         self._hide_details(media_type)
-        form["status"].set("Scan or enter an ISBN to look up a book." if media_type == "book" else "Scan or enter a barcode to look up vinyl.")
-        form["identifier_entry"].focus_set()
+        form["status"].set(
+            "Scan or enter an ISBN to look up a book."
+            if media_type == "book"
+            else "Load a Discogs collection CSV, or choose Enter manually."
+        )
+        focus_widget = form["identifier_entry"] or form["load_csv_button"]
+        focus_widget.focus_set()
 
     def _confirm_duplicate_identifier(self, media_type: str) -> bool:
         item_name = "book" if media_type == "book" else "vinyl record"
@@ -1877,10 +1875,12 @@ class LibraryManager(tk.Tk):
             form["entries"]["genre"].focus_set()
             return
         try:
-            values["identifier"] = normalize_item_identifier(values["identifier"], media_type)
+            values["identifier"] = normalize_item_identifier(values.get("identifier", ""), media_type)
         except ValueError as error:
             messagebox.showerror("Invalid identifier", str(error), parent=self)
-            form["entries"]["identifier"].focus_set()
+            identifier_widget = form["entries"].get("identifier")
+            if identifier_widget:
+                identifier_widget.focus_set()
             return
         try:
             duplicate = bool(values["identifier"]) and csv_contains_identifier(values["identifier"], media_type)

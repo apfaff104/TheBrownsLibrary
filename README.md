@@ -10,7 +10,7 @@ The website and desktop app use [`Assets/thebrowns_library.csv`](./Assets/thebro
 
 - `Type` (`Book` or `Vinyl`)
 - `Book Title` (for vinyl rows, the album title)
-- `ISBN` (for vinyl rows, the scanned barcode / UPC)
+- `ISBN` (book ISBN or an optional legacy vinyl barcode / UPC; not the Discogs Catalog#)
 - `Book cover image`
 - `page length`
 - `Bookshelf`
@@ -20,6 +20,7 @@ The website and desktop app use [`Assets/thebrowns_library.csv`](./Assets/thebro
 - `Artist`
 - `Year`
 - `Label`
+- `Catalog#` (Discogs catalog number)
 - `Format`
 - `Genre`
 - `Discogs URL`
@@ -32,7 +33,7 @@ Keep the header row intact. The CSV can be edited directly with a CSV editor or 
 
 ## Run the desktop library entry app
 
-When opened, the app asks whether you want to add **Books** or **Vinyls**, or use **Check out/ check in**. The opening window centers itself and adjusts to the available screen size, scaling down its logo on shorter displays. The entry screen has tabs so you can switch between Books and Vinyls. Both the entry and check-out/check-in screens have a **Return to Main Menu** button at the upper right and display the logo at the bottom right. Books are looked up by ISBN through Google Books; vinyl records are searched by barcode / UPC through Discogs. If a barcode has multiple Discogs matches, choose the correct release. If no match is found or the lookup fails, choose **Enter manually**. Choose vinyl genres manually from the dropdown; a genre is required before saving. Options: Classical, Jazz, Christian Contemporary, Vintage Vocals, Christmas, Other Sesonal, Film, Dance, and Other. The vinyl form also lets you choose one, two, three, or four disks and shows only the corresponding track-list fields. The Bookshelf field is a dropdown for numbers 1–24, with a button to open the shelf-numbering reference image.
+When opened, the app asks whether you want to add **Books** or **Vinyls**, or use **Check out/ check in**. The opening window centers itself and adjusts to the available screen size, scaling down its logo on shorter displays. The entry screen has tabs so you can switch between Books and Vinyls. Both the entry and check-out/check-in screens have a **Return to Main Menu** button at the upper right and display the logo at the bottom right. Books are looked up by ISBN through Google Books; vinyl collections can be imported from a Discogs CSV or added manually. Choose vinyl genres manually from the dropdown; a genre is required before saving. Options: Classical, Jazz, Christian Contemporary, Vintage Vocals, Christmas, Other Sesonal, Film, Dance, and Other. The vinyl form also lets you choose one, two, three, or four disks and shows only the corresponding track-list fields. The Bookshelf field is a dropdown for numbers 1–24, with a button to open the shelf-numbering reference image. The Discogs CSV importer uses release IDs for exact duplicate matching, updates matching entries, and leaves existing fields unchanged when the export value is blank. Catalog# is stored separately from the UPC.
 The check-out/check-in screen matches exact ISBN / UPC values in the catalogue and records each event in `Assets/checkout_in_brownslibrary.csv`. This log contains borrower names and email addresses, so do not commit or publish it; the website uses only the first name and checkout date stored in the library CSV. When adding a library item, the app reuses the first blank row and removes any other blank rows. For checkout history, it removes blank rows before appending a new event so transaction order stays correct. Keep identifiers as full text values; ISBNs rounded or converted to scientific notation in the catalogue cannot be matched reliably to scanned ISBNs.
 
 ### Refresh and publish from the desktop app
@@ -41,17 +42,15 @@ The opening screen's **Refresh your Repository** button runs a fast-forward-only
 
 1. Install Python 3.10 or newer. The app uses only Python's standard library; no packages need to be installed.
 2. Create a Google Books API key in Google Cloud Console, enable the Google Books API for that project, and restrict the key to that API.
-3. Generate a Discogs personal access token from your Discogs developer settings.
-4. Save both credentials in `desktop_app/credentials.json` (the file is gitignored). Add the Discogs token without removing your Google Books key:
+3. Save the key in `desktop_app/credentials.json` (the file is gitignored):
 
    ```json
    {
-     "google_books_api_key": "YOUR_GOOGLE_BOOKS_API_KEY",
-     "discogs_user_token": "YOUR_DISCOGS_PERSONAL_ACCESS_TOKEN"
+     "google_books_api_key": "YOUR_GOOGLE_BOOKS_API_KEY"
    }
    ```
 
-5. Run the app from the repository root:
+4. Run the app from the repository root:
 
    ```powershell
    python desktop_app/library_manager.py
@@ -68,7 +67,7 @@ With the project virtual environment available, install the build dependency and
 
 This creates `desktop_app/library_manager.exe`, which can run without Python installed. Create a desktop shortcut to that executable. Keep it in `desktop_app` and keep the repository's `Assets` folder in place; the app reads and writes the catalogue there. Keep `desktop_app/credentials.json` beside the executable—credentials are not bundled into the EXE.
 
-The app adds `Type` and vinyl metadata columns to the CSV while retaining the original book columns and data. Vinyl rows store the album title in `Book Title` and barcode / UPC in `ISBN`. Before saving, the app checks for a duplicate identifier of the same type and asks you to confirm.
+The app adds `Type` and vinyl metadata columns to the CSV while retaining existing book columns and data. Discogs CSV imports store the album title in `Book Title`, the Discogs catalog number in `Catalog#`, and a release URL in `Discogs URL`; the Discogs `release_id` is used for duplicate matching. Discogs imports do not treat Catalog# as an ISBN or UPC.
 
 ## Publish with GitHub Pages
 
@@ -76,4 +75,4 @@ The app adds `Type` and vinyl metadata columns to the CSV while retaining the or
 2. In the repository's **Settings → Pages**, choose **Deploy from a branch**, select the `main` branch and `/ (root)`, then save.
 3. Wait for the Pages deployment. The site is served from `index.html` and reads `Assets/thebrowns_library.csv` directly in the visitor's browser. It uses `Assets/ex libris stamp_green.png` for its fixed logo and background watermark; keep that asset at this path.
 
-The website has separate **Books** and **Vinyls** tabs. It supports search, type-specific sorting, and an item detail view; vinyl details include artist, year, label, format, genre, track listings grouped by disk for up to four disks, and a link to Discogs. In the full vinyl catalogue and genre-filtered vinyl catalogues opened through the Visual Library, **Make Playlist Requests** lets visitors select and reorder albums, then opens a prefilled email draft. Browser Back and the detail view's Back button return to the list.
+The website has separate **Books** and **Vinyls** tabs. It supports search, type-specific sorting, and an item detail view; vinyl details include artist, year, label, catalog number, format, genre, track listings grouped by disk for up to four disks, and a link to Discogs. In the full vinyl catalogue and genre-filtered vinyl catalogues opened through the Visual Library, **Make Playlist Requests** lets visitors select and reorder albums, then opens a prefilled email draft. Browser Back and the detail view's Back button return to the list.

@@ -130,5 +130,101 @@ class VinylTracklistTests(unittest.TestCase):
         self.assertEqual(row["side_H"], "")
 
 
+class DiscogsCollectionImportTests(unittest.TestCase):
+    def test_import_updates_exact_discogs_ids_and_adds_new_releases_idempotently(self):
+        export_headers = [
+            "Catalog#",
+            "Artist",
+            "Title",
+            "Label",
+            "Format",
+            "Released",
+            "release_id",
+            "CollectionFolder",
+            "Collection Vinyl cover image",
+            "Collection Genre_1",
+            *(f"Collection side_{side}" for side in "ABCDEFGH"),
+            "Collection Notes",
+        ]
+        existing = {header: "" for header in library_manager.CSV_HEADERS}
+        existing.update({
+            "Type": "Vinyl",
+            "Book Title": "Old Title",
+            "ISBN": "012345678901",
+            "Artist": "Old Artist",
+            "Year": "1970",
+            "Discogs URL": "https://www.discogs.com/release/101-old-title",
+            "side_A": "Old Side A",
+            "side_B": "Keep Side B",
+        })
+        updated_release = {
+            "Catalog#": "CAT-101",
+            "Artist": "New Artist",
+            "Title": "Updated Title",
+            "Label": "Label One",
+            "Format": "LP, Album",
+            "Released": "0",
+            "release_id": "101",
+            "CollectionFolder": "Uncategorized",
+            "Collection Vinyl cover image": "https://example.com/cover.jpg",
+            "Collection Genre_1": "Jazz",
+            "Collection side_A": "New Side A",
+            "Collection side_C": "Side C",
+            "Collection side_G": "Side G",
+            "Collection Notes": "Imported notes",
+        }
+        new_release = {
+            "Catalog#": "CAT-202",
+            "Artist": "New Artist Two",
+            "Title": "New Title",
+            "Label": "Label Two",
+            "Format": "LP, Album",
+            "Released": "1981",
+            "release_id": "202",
+            "CollectionFolder": "Uncategorized",
+            "Collection Genre_1": "Classical",
+            "Collection side_A": "New Record Side A",
+            "Collection side_H": "New Record Side H",
+        }
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            catalog_file = directory / "catalog.csv"
+            export_file = directory / "discogs.csv"
+            with catalog_file.open("w", newline="", encoding="utf-8") as catalog:
+                writer = csv.DictWriter(catalog, fieldnames=library_manager.CSV_HEADERS)
+                writer.writeheader()
+                writer.writerow(existing)
+            with export_file.open("w", newline="", encoding="utf-8") as export:
+                writer = csv.DictWriter(export, fieldnames=export_headers)
+                writer.writeheader()
+                writer.writerow(updated_release)
+                writer.writerow(new_release)
+
+            with patch.object(library_manager, "CSV_FILE", catalog_file):
+                first_import = library_manager.import_discogs_collection_csv(export_file)
+                second_import = library_manager.import_discogs_collection_csv(export_file)
+            with catalog_file.open("r", newline="", encoding="utf-8-sig") as catalog:
+                rows = list(csv.DictReader(catalog))
+
+        self.assertEqual(first_import, {"added": 1, "updated": 1, "unchanged": 0})
+        self.assertEqual(second_import, {"added": 0, "updated": 0, "unchanged": 2})
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["Book Title"], "Updated Title")
+        self.assertEqual(rows[0]["ISBN"], "012345678901")
+        self.assertEqual(rows[0]["Catalog#"], "CAT-101")
+        self.assertEqual(rows[0]["Year"], "1970")
+        self.assertEqual(rows[0]["side_A"], "New Side A")
+        self.assertEqual(rows[0]["side_B"], "Keep Side B")
+        self.assertEqual(rows[0]["side_C"], "Side C")
+        self.assertEqual(rows[0]["side_G"], "Side G")
+        self.assertEqual(rows[0]["Notes"], "Imported notes")
+        self.assertEqual(rows[0]["Tags"], "")
+        self.assertEqual(rows[1]["Catalog#"], "CAT-202")
+        self.assertEqual(rows[1]["Discogs URL"], "https://www.discogs.com/release/202")
+        self.assertEqual(rows[1]["Year"], "1981")
+        self.assertEqual(rows[1]["side_H"], "New Record Side H")
+
+
 if __name__ == "__main__":
     unittest.main()

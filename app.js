@@ -250,6 +250,7 @@ function readItems(csv) {
       artist: value(row, "Artist"),
       year: value(row, "Year"),
       label: value(row, "Label"),
+      catalogNumber: value(row, "Catalog#"),
       format: value(row, "Format"),
       genre: value(row, "Genre"),
       discogsUrl: value(row, "Discogs URL"),
@@ -385,7 +386,7 @@ function renderList() {
   list.classList.toggle("vinyl-list", activeType === "vinyl");
   const query = searchInput.value.trim().toLocaleLowerCase();
   const searchableFields = activeType === "vinyl"
-    ? ["title", "isbn", "artist", "year", "label", "format", "genre", "shelf", "notes", "tags"]
+    ? ["title", "isbn", "artist", "year", "label", "catalogNumber", "format", "genre", "shelf", "notes", "tags"]
     : ["title", "isbn", "shelf", "summary", "notes", "tags"];
   const collection = items.map((item, index) => ({ item, index })).filter(({ item }) => item.type === activeType);
   const shelfCollection = activeShelf === null
@@ -584,6 +585,7 @@ function renderDetail(index) {
     addDetailField(copy, "Artist", item.artist);
     addDetailField(copy, "Year", item.year);
     addDetailField(copy, "Label", item.label);
+    addDetailField(copy, "Catalog number", item.catalogNumber);
     addDetailField(copy, "Format", item.format);
     addDetailField(copy, "Genre", item.genre);
     addDetailField(copy, "Barcode / UPC", item.isbn);
