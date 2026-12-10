@@ -68,7 +68,6 @@ VINYL_FIELDS = [
     ("side_2b", "Disk 2, Side B track list"),
     ("discogs_url", "Discogs URL"),
     ("vinyl_cover", "Vinyl cover image"),
-    ("shelf", "Bookshelf"),
     ("notes", "Notes"),
     ("tags", "Tags"),
 ]

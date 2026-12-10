@@ -360,8 +360,8 @@ function updatePlaylistPanel() {
 }
 
 function updatePlaylistModeUI() {
-  if (activeType !== "vinyl" || isShelfCatalogMode || isGenreCatalogMode) isPlaylistMode = false;
-  const canRequestPlaylist = activeType === "vinyl" && !isShelfCatalogMode && !isGenreCatalogMode;
+  if (activeType !== "vinyl" || isShelfCatalogMode) isPlaylistMode = false;
+  const canRequestPlaylist = activeType === "vinyl" && !isShelfCatalogMode;
   playlistModeButton.hidden = !canRequestPlaylist;
   playlistModeButton.textContent = isPlaylistMode ? "Back" : "Make Playlist Requests";
   playlistModeButton.setAttribute("aria-pressed", String(isPlaylistMode));
