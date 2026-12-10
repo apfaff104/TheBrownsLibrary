@@ -255,8 +255,12 @@ function readItems(csv) {
       discogsUrl: value(row, "Discogs URL"),
       sideA: value(row, "side_A"),
       sideB: value(row, "side_B"),
-      side2A: value(row, "side_2A"),
-      side2B: value(row, "side_2B"),
+      sideC: value(row, "side_C") || value(row, "side_2A"),
+      sideD: value(row, "side_D") || value(row, "side_2B"),
+      sideE: value(row, "side_E") || value(row, "side_3A"),
+      sideF: value(row, "side_F") || value(row, "side_3B"),
+      sideG: value(row, "side_G"),
+      sideH: value(row, "side_H"),
       checkoutPerson: value(row, "checkout_person"),
       checkoutDate: value(row, "checkout_date"),
     };
@@ -502,20 +506,18 @@ function makeCheckoutStatus(item) {
 }
 
 function makeVinylTrackTable(item) {
-  const sides = [
-    ["Disk 1, Side A", item.sideA],
-    ["Disk 1, Side B", item.sideB],
-    ["Disk 2, Side A", item.side2A],
-    ["Disk 2, Side B", item.side2B],
-  ].map(([label, tracks]) => ({
-    label,
-    tracks: tracks.split("-").map((track) => track.trim()).filter(Boolean),
+  const disks = [
+    { number: 1, labels: ["Side A", "Side B"], tracks: [item.sideA, item.sideB] },
+    { number: 2, labels: ["Side C", "Side D"], tracks: [item.sideC, item.sideD] },
+    { number: 3, labels: ["Side E", "Side F"], tracks: [item.sideE, item.sideF] },
+    { number: 4, labels: ["Side G", "Side H"], tracks: [item.sideG, item.sideH] },
+  ].map((disk) => ({
+    ...disk,
+    sides: disk.tracks.map((tracks) =>
+      tracks.split("-").map((track) => track.trim()).filter(Boolean)),
   }));
-  if (!sides.some((side) => side.tracks.length)) return null;
-
-  const displayedSides = sides.slice(0, 2);
-  const disk2Sides = sides.slice(2);
-  if (disk2Sides.some((side) => side.tracks.length)) displayedSides.push(...disk2Sides);
+  const displayedDisks = disks.filter(({ sides }) => sides.some((tracks) => tracks.length));
+  if (!displayedDisks.length) return null;
 
   const wrapper = document.createElement("div");
   wrapper.className = "vinyl-track-table-wrap";
@@ -525,34 +527,45 @@ function makeVinylTrackTable(item) {
   const table = document.createElement("table");
   table.className = "vinyl-track-table";
   table.setAttribute("aria-label", `Track listing for ${item.title}`);
-  const header = document.createElement("thead");
-  const headerRow = document.createElement("tr");
-  for (const side of displayedSides) {
-    const heading = document.createElement("th");
-    heading.scope = "col";
-    heading.textContent = side.label;
-    headerRow.append(heading);
-  }
-  header.append(headerRow);
+  for (const disk of displayedDisks) {
+    const diskBody = document.createElement("tbody");
+    const diskHeaderRow = document.createElement("tr");
+    const diskHeader = document.createElement("th");
+    diskHeader.className = "vinyl-disk-heading";
+    diskHeader.colSpan = 2;
+    diskHeader.scope = "rowgroup";
+    diskHeader.textContent = `Disk ${disk.number}`;
+    diskHeaderRow.append(diskHeader);
+    diskBody.append(diskHeaderRow);
 
-  const body = document.createElement("tbody");
-  const trackRow = document.createElement("tr");
-  for (const side of displayedSides) {
-    const cell = document.createElement("td");
-    if (side.tracks.length) {
-      const trackList = document.createElement("ul");
-      trackList.className = "vinyl-track-list";
-      for (const track of side.tracks) {
-        const trackItem = document.createElement("li");
-        trackItem.textContent = track;
-        trackList.append(trackItem);
-      }
-      cell.append(trackList);
+    const sideHeaderRow = document.createElement("tr");
+    for (const side of disk.labels) {
+      const sideHeader = document.createElement("th");
+      sideHeader.className = "vinyl-side-heading";
+      sideHeader.scope = "col";
+      sideHeader.textContent = side;
+      sideHeaderRow.append(sideHeader);
     }
-    trackRow.append(cell);
+    diskBody.append(sideHeaderRow);
+
+    const trackRow = document.createElement("tr");
+    for (const tracks of disk.sides) {
+      const cell = document.createElement("td");
+      if (tracks.length) {
+        const trackList = document.createElement("ul");
+        trackList.className = "vinyl-track-list";
+        for (const track of tracks) {
+          const trackItem = document.createElement("li");
+          trackItem.textContent = track;
+          trackList.append(trackItem);
+        }
+        cell.append(trackList);
+      }
+      trackRow.append(cell);
+    }
+    diskBody.append(trackRow);
+    table.append(diskBody);
   }
-  body.append(trackRow);
-  table.append(header, body);
   wrapper.append(heading, table);
   return wrapper;
 }

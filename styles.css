@@ -503,7 +503,7 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
 .detail-label { display: block; margin-bottom: .15rem; color: var(--terracotta-clay); font-weight: 700; }
 .vinyl-track-table-wrap { margin: 1.25rem 0; overflow-x: auto; }
 .vinyl-track-title { margin: 0 0 .6rem; color: var(--terracotta-clay); font-size: 1.2rem; }
-.vinyl-track-table { width: 100%; min-width: 640px; border-collapse: collapse; table-layout: fixed; }
+.vinyl-track-table { width: 100%; min-width: 400px; max-width: 795px;border-collapse: collapse; table-layout: fixed; }
 .vinyl-track-table th,
 .vinyl-track-table td {
   padding: .65rem .5rem;
@@ -512,6 +512,7 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
   vertical-align: top;
 }
 .vinyl-track-table th { color: var(--floral-white); background: var(--dusty-olive); }
+.vinyl-track-table .vinyl-side-heading { background: #799379; }
 .vinyl-track-list { margin: 0; padding: 0; list-style: none; }
 .vinyl-track-list li + li { margin-top: .35rem; }
 .checkout-status-panel {

@@ -55,6 +55,40 @@ VINYL_GENRES = [
     "Dance",
     "Other",
 ]
+VINYL_TRACK_FIELD_DISKS = {
+    "side_a": 1,
+    "side_b": 1,
+    "side_c": 2,
+    "side_d": 2,
+    "side_e": 3,
+    "side_f": 3,
+    "side_g": 4,
+    "side_h": 4,
+}
+LEGACY_VINYL_TRACK_COLUMNS = {
+    "side2a": "side_C",
+    "side2b": "side_D",
+    "side3a": "side_E",
+    "side3b": "side_F",
+}
+
+
+def normalize_vinyl_disk_count(value: str | int) -> int:
+    try:
+        disk_count = int(value)
+    except (TypeError, ValueError):
+        return 1
+    return min(max(disk_count, 1), 4)
+
+
+def vinyl_track_fields_for_disk_count(disk_count: str | int) -> set[str]:
+    visible_disk_count = normalize_vinyl_disk_count(disk_count)
+    return {
+        key for key, disk in VINYL_TRACK_FIELD_DISKS.items()
+        if disk <= visible_disk_count
+    }
+
+
 VINYL_FIELDS = [
     ("title", "Album title"),
     ("artist", "Artist"),
@@ -62,10 +96,15 @@ VINYL_FIELDS = [
     ("label", "Label"),
     ("format", "Format"),
     ("genre", "Genre"),
+    ("disk_count", "Number of disks"),
     ("side_a", "Disk 1, Side A track list"),
     ("side_b", "Disk 1, Side B track list"),
-    ("side_2a", "Disk 2, Side A track list"),
-    ("side_2b", "Disk 2, Side B track list"),
+    ("side_c", "Disk 2, Side C track list"),
+    ("side_d", "Disk 2, Side D track list"),
+    ("side_e", "Disk 3, Side E track list"),
+    ("side_f", "Disk 3, Side F track list"),
+    ("side_g", "Disk 4, Side G track list"),
+    ("side_h", "Disk 4, Side H track list"),
     ("discogs_url", "Discogs URL"),
     ("vinyl_cover", "Vinyl cover image"),
     ("notes", "Notes"),
@@ -90,8 +129,12 @@ CSV_HEADERS = ["Type"] + [label for _key, label in FIELDS] + [
     "Vinyl cover image",
     "side_A",
     "side_B",
-    "side_2A",
-    "side_2B",
+    "side_C",
+    "side_D",
+    "side_E",
+    "side_F",
+    "side_G",
+    "side_H",
     "checkout_person",
     "checkout_date",
 ]
@@ -631,12 +674,22 @@ def ensure_csv_schema() -> list[str]:
             raise ValueError("Missing CSV columns: " + ", ".join(missing_book_headers))
 
         expected_columns = {normalize_header(header) for header in CSV_HEADERS}
+        legacy_columns = set(LEGACY_VINYL_TRACK_COLUMNS)
         headers = CSV_HEADERS + [
-            header for header in old_headers if normalize_header(header) not in expected_columns
+            header for header in old_headers
+            if normalize_header(header) not in expected_columns
+            and normalize_header(header) not in legacy_columns
         ]
-        if all(normalize_header(header) in old_columns for header in CSV_HEADERS):
+        has_legacy_track_columns = any(
+            normalize_header(header) in legacy_columns for header in old_headers
+        )
+        if all(normalize_header(header) in old_columns for header in CSV_HEADERS) and not has_legacy_track_columns:
             return old_headers
 
+        legacy_sources = {
+            normalize_header(current): normalize_header(legacy)
+            for legacy, current in LEGACY_VINYL_TRACK_COLUMNS.items()
+        }
         temp_file = CSV_FILE.with_name(CSV_FILE.name + ".tmp")
         try:
             with temp_file.open("w", newline="", encoding="utf-8") as csv_file:
@@ -646,10 +699,14 @@ def ensure_csv_schema() -> list[str]:
                     normalized_row = {
                         normalize_header(key): value or "" for key, value in old_row.items() if key
                     }
-                    migrated_row = {
-                        header: normalized_row.get(normalize_header(header), "")
-                        for header in headers
-                    }
+                    migrated_row = {}
+                    for header in headers:
+                        normalized_header = normalize_header(header)
+                        value = normalized_row.get(normalized_header, "")
+                        legacy_source = legacy_sources.get(normalized_header)
+                        if not value and legacy_source:
+                            value = normalized_row.get(legacy_source, "")
+                        migrated_row[header] = value
                     if not migrated_row.get("Type"):
                         migrated_row["Type"] = "Book"
                     writer.writerow(migrated_row)
@@ -687,6 +744,7 @@ def csv_contains_identifier(identifier: str, item_type: str) -> bool:
 
 def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
     headers = ensure_csv_schema()
+    disk_count = normalize_vinyl_disk_count(values.get("disk_count", "4") or "1")
     row_values = {
         "Type": "Book" if item_type == "book" else "Vinyl",
         "Book Title": values.get("title", ""),
@@ -706,8 +764,12 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
         "Vinyl cover image": values.get("vinyl_cover", ""),
         "side_A": values.get("side_a", ""),
         "side_B": values.get("side_b", ""),
-        "side_2A": values.get("side_2a", ""),
-        "side_2B": values.get("side_2b", ""),
+        "side_C": values.get("side_c", "") if disk_count >= 2 else "",
+        "side_D": values.get("side_d", "") if disk_count >= 2 else "",
+        "side_E": values.get("side_e", "") if disk_count >= 3 else "",
+        "side_F": values.get("side_f", "") if disk_count >= 3 else "",
+        "side_G": values.get("side_g", "") if disk_count >= 4 else "",
+        "side_H": values.get("side_h", "") if disk_count >= 4 else "",
     }
     with CSV_LOCK:
         _write_csv_row_unlocked(
@@ -1390,14 +1452,41 @@ class LibraryManager(tk.Tk):
         )
 
         entries: dict[str, tk.Widget] = {"identifier": identifier_entry}
-        details_frame = ttk.Frame(page)
+        if media_type == "vinyl":
+            page.rowconfigure(3, weight=1)
+            details_container = ttk.Frame(page)
+            details_container.columnconfigure(0, weight=1)
+            details_container.rowconfigure(0, weight=1)
+            canvas = tk.Canvas(details_container, highlightthickness=0)
+            scrollbar = ttk.Scrollbar(details_container, orient="vertical", command=canvas.yview)
+            canvas.configure(yscrollcommand=scrollbar.set)
+            canvas.grid(row=0, column=0, sticky="nsew")
+            scrollbar.grid(row=0, column=1, sticky="ns")
+            details_frame = ttk.Frame(canvas)
+            details_window = canvas.create_window((0, 0), window=details_frame, anchor="nw")
+            details_frame.bind(
+                "<Configure>",
+                lambda _event: canvas.configure(scrollregion=canvas.bbox("all")),
+            )
+            canvas.bind(
+                "<Configure>",
+                lambda event: canvas.itemconfigure(details_window, width=event.width),
+            )
+        else:
+            details_frame = ttk.Frame(page)
+            details_container = details_frame
         details_frame.columnconfigure(1, weight=1)
         fields = BOOK_FORM_FIELDS if media_type == "book" else VINYL_FIELDS
+        track_field_widgets: dict[int, list[tk.Widget]] = {}
         for row, (key, label) in enumerate(fields):
-            ttk.Label(details_frame, text=label).grid(
-                row=row, column=0, sticky="nw", padx=(0, 12), pady=5
-            )
-            if key in MULTILINE_FIELDS:
+            field_label = ttk.Label(details_frame, text=label)
+            field_label.grid(row=row, column=0, sticky="nw", padx=(0, 12), pady=5)
+            if media_type == "vinyl" and key == "disk_count":
+                widget = ttk.Combobox(details_frame, values=("1", "2", "3", "4"), state="readonly")
+                widget.set("1")
+                widget.grid(row=row, column=1, sticky="ew", pady=5)
+                widget.bind("<<ComboboxSelected>>", self._update_vinyl_track_fields)
+            elif key in MULTILINE_FIELDS:
                 widget = tk.Text(
                     details_frame,
                     height=5,
@@ -1438,6 +1527,9 @@ class LibraryManager(tk.Tk):
                 widget = ttk.Entry(details_frame)
                 widget.grid(row=row, column=1, sticky="ew", pady=5)
             entries[key] = widget
+            disk = VINYL_TRACK_FIELD_DISKS.get(key)
+            if disk is not None:
+                track_field_widgets.setdefault(disk, []).extend((field_label, widget))
 
         buttons = ttk.Frame(details_frame)
         buttons.grid(row=len(fields), column=0, columnspan=2, sticky="e", pady=(8, 0))
@@ -1473,9 +1565,26 @@ class LibraryManager(tk.Tk):
             "entries": entries,
             "identifier_entry": identifier_entry,
             "manual_button": manual_button,
-            "details_frame": details_frame,
+            "details_container": details_container,
             "status": status,
+            "track_field_widgets": track_field_widgets,
         }
+        if media_type == "vinyl":
+            self._update_vinyl_track_fields()
+
+    def _update_vinyl_track_fields(self, _event=None) -> None:
+        form = self.forms["vinyl"]
+        disk_count = self._get_value("vinyl", "disk_count")
+        visible_disks = {
+            VINYL_TRACK_FIELD_DISKS[key]
+            for key in vinyl_track_fields_for_disk_count(disk_count)
+        }
+        for disk, widgets in form["track_field_widgets"].items():
+            for widget in widgets:
+                if disk in visible_disks:
+                    widget.grid()
+                else:
+                    widget.grid_remove()
 
     def _open_entry_app(self, media_type: str) -> None:
         self.start_frame.pack_forget()
@@ -1491,7 +1600,7 @@ class LibraryManager(tk.Tk):
         self.active_type = "book" if selected == 0 else "vinyl"
         self.title("Personal Library — Add a Book" if self.active_type == "book" else "Personal Library — Add Vinyl")
         form = self.forms[self.active_type]
-        self.geometry("800x760" if form["details_frame"].winfo_manager() else "800x260")
+        self.geometry("800x760" if form["details_container"].winfo_manager() else "800x260")
 
     def _show_shelf_reference(self) -> None:
         window = tk.Toplevel(self)
@@ -1537,19 +1646,19 @@ class LibraryManager(tk.Tk):
 
     def _hide_details(self, media_type: str) -> None:
         form = self.forms[media_type]
-        if form["details_frame"].winfo_manager():
-            form["details_frame"].grid_remove()
+        if form["details_container"].winfo_manager():
+            form["details_container"].grid_remove()
         self.geometry("800x260")
 
     def _show_details(self, media_type: str) -> None:
         form = self.forms[media_type]
-        form["details_frame"].grid(row=3, column=0, columnspan=4, sticky="nsew")
+        form["details_container"].grid(row=3, column=0, columnspan=4, sticky="nsew")
         self.geometry("760x760")
 
     def _show_manual_option(self, media_type: str) -> None:
         form = self.forms[media_type]
-        if form["details_frame"].winfo_manager():
-            form["details_frame"].grid_remove()
+        if form["details_container"].winfo_manager():
+            form["details_container"].grid_remove()
         self.geometry("760x260")
 
     def _show_manual_form(self, media_type: str) -> None:
@@ -1557,6 +1666,9 @@ class LibraryManager(tk.Tk):
         for key in form["entries"]:
             if key != "identifier":
                 self._set_value(media_type, key, "")
+        if media_type == "vinyl":
+            self._set_value(media_type, "disk_count", "1")
+            self._update_vinyl_track_fields()
         self._show_details(media_type)
         message = "Enter the book details, then add it to the library." if media_type == "book" else "Enter the vinyl details, then add it to the library."
         form["status"].set(message)
@@ -1680,8 +1792,18 @@ class LibraryManager(tk.Tk):
         if item:
             values = dict(item)
             values["identifier"] = item.get("identifier", item.get("isbn", identifier))
+            if media_type == "vinyl":
+                detected_disk_count = max(
+                    (disk for key, disk in VINYL_TRACK_FIELD_DISKS.items() if values.get(key)),
+                    default=1,
+                )
+                values["disk_count"] = str(
+                    max(detected_disk_count, normalize_vinyl_disk_count(values.get("disk_count", "1")))
+                )
             for key in form["entries"]:
                 self._set_value(media_type, key, values.get(key, ""))
+            if media_type == "vinyl":
+                self._update_vinyl_track_fields()
             self._show_details(media_type)
             service = "Google Books" if media_type == "book" else "Discogs"
             form["status"].set(f"Found in {service}. Review and edit the details before saving.")
@@ -1695,6 +1817,9 @@ class LibraryManager(tk.Tk):
         form = self.forms[media_type]
         for key in form["entries"]:
             self._set_value(media_type, key, "")
+        if media_type == "vinyl":
+            self._set_value(media_type, "disk_count", "1")
+            self._update_vinyl_track_fields()
         self._hide_details(media_type)
         form["status"].set("Scan or enter an ISBN to look up a book." if media_type == "book" else "Scan or enter a barcode to look up vinyl.")
         form["identifier_entry"].focus_set()
