@@ -72,6 +72,10 @@ const sortSelect = document.querySelector("#sort-select");
 const statusMessage = document.querySelector("#status-message");
 const bookCount = document.querySelector("#book-count");
 const libraryHeading = document.querySelector("#library-heading");
+const playlistModeButton = document.querySelector("#playlist-mode-button");
+const playlistPanel = document.querySelector("#playlist-panel");
+const playlistItemsList = document.querySelector("#playlist-items");
+const playlistEmailButton = document.querySelector("#playlist-email-button");
 const collectionTabs = [...document.querySelectorAll("[data-collection]")];
 const bookDetail = document.querySelector("#book-detail");
 const backButton = document.querySelector("#back-button");
@@ -159,6 +163,8 @@ let isGenreCatalogMode = false;
 let currentRequestIndex = null;
 let isVisualMode = false;
 let visualSubview = null;
+let isPlaylistMode = false;
+let playlistSelection = [];
 
 function parseCsv(text) {
   const rows = [];
@@ -307,6 +313,70 @@ function normalizeGenre(value) {
   return genre === "othersesonal" ? "otherseasonal" : genre;
 }
 
+function updatePlaylistPanel() {
+  playlistItemsList.replaceChildren();
+  const selectedItems = playlistSelection
+    .map((itemIndex) => ({ item: items[itemIndex], itemIndex }))
+    .filter(({ item }) => item);
+
+  if (!selectedItems.length) {
+    const emptyMessage = document.createElement("li");
+    emptyMessage.className = "playlist-empty-message";
+    emptyMessage.textContent = "Choose records to add them to your playlist.";
+    playlistItemsList.append(emptyMessage);
+  }
+
+  for (const [position, { item, itemIndex }] of selectedItems.entries()) {
+    const row = document.createElement("li");
+    row.className = "playlist-item";
+    const title = document.createElement("span");
+    title.className = "playlist-item-title";
+    title.textContent = item.title;
+
+    const actions = document.createElement("div");
+    actions.className = "playlist-item-actions";
+    for (const [label, symbol, offset] of [["Move up", "↑", -1], ["Move down", "↓", 1]]) {
+      const button = document.createElement("button");
+      button.className = "playlist-move-button";
+      button.type = "button";
+      button.textContent = symbol;
+      button.setAttribute("aria-label", `${label}: ${item.title}`);
+      button.disabled = position + offset < 0 || position + offset >= selectedItems.length;
+      button.addEventListener("click", () => {
+        const newPosition = position + offset;
+        [playlistSelection[position], playlistSelection[newPosition]] = [
+          playlistSelection[newPosition],
+          playlistSelection[position],
+        ];
+        updatePlaylistPanel();
+      });
+      actions.append(button);
+    }
+    row.append(title, actions);
+    playlistItemsList.append(row);
+  }
+
+  playlistEmailButton.disabled = selectedItems.length === 0;
+}
+
+function updatePlaylistModeUI() {
+  if (activeType !== "vinyl" || isShelfCatalogMode || isGenreCatalogMode) isPlaylistMode = false;
+  const canRequestPlaylist = activeType === "vinyl" && !isShelfCatalogMode && !isGenreCatalogMode;
+  playlistModeButton.hidden = !canRequestPlaylist;
+  playlistModeButton.textContent = isPlaylistMode ? "Back" : "Make Playlist Requests";
+  playlistModeButton.setAttribute("aria-pressed", String(isPlaylistMode));
+  listView.classList.toggle("is-playlist-mode", isPlaylistMode);
+  playlistPanel.hidden = !isPlaylistMode;
+  if (isPlaylistMode) updatePlaylistPanel();
+}
+
+function makePlaylistRequestMailto() {
+  const titles = playlistSelection.map((itemIndex) => items[itemIndex]?.title).filter(Boolean);
+  const subject = "Playlist Request for my Visit!";
+  const body = titles.join("\n");
+  return `mailto:philip.andrea.brown@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 function renderList() {
   list.classList.toggle("vinyl-list", activeType === "vinyl");
   const query = searchInput.value.trim().toLocaleLowerCase();
@@ -345,6 +415,21 @@ function renderList() {
   for (const { item: libraryItem, index } of filtered) {
     const card = document.createElement("li");
     card.className = "book-card";
+    if (activeType === "vinyl" && isPlaylistMode) {
+      const selectionLabel = document.createElement("label");
+      selectionLabel.className = "playlist-checkbox";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = playlistSelection.includes(index);
+      checkbox.setAttribute("aria-label", `Add ${libraryItem.title} to playlist`);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked && !playlistSelection.includes(index)) playlistSelection.push(index);
+        else if (!checkbox.checked) playlistSelection = playlistSelection.filter((selected) => selected !== index);
+        updatePlaylistPanel();
+      });
+      selectionLabel.append(checkbox);
+      card.append(selectionLabel);
+    }
     const link = document.createElement("a");
     link.className = "book-link";
     link.href = `?item=${index}`;
@@ -553,7 +638,7 @@ function setCollection(type) {
     tab.classList.toggle("is-active", selected);
     tab.setAttribute("aria-pressed", String(selected));
   }
-  libraryHeading.textContent = activeType === "vinyl" ? "Vinyl records" : "Books";
+  libraryHeading.textContent = activeType === "vinyl" ? "Vinyl Records" : "Books";
 
   const options = activeType === "vinyl"
     ? vinylSortOptions
@@ -568,6 +653,7 @@ function setCollection(type) {
     return option;
   }));
   sortSelect.value = options.some(([value]) => value === previousValue) ? previousValue : options[0][0];
+  updatePlaylistModeUI();
 }
 
 function changeCollection(type) {
@@ -835,6 +921,15 @@ visualToggleButton.addEventListener("click", () => {
   if (isVisualMode) returnToCatalogView();
   else if (isShelfCatalogMode || isGenreCatalogMode) returnToFullCatalogView();
   else enterVisualMode();
+});
+playlistModeButton.addEventListener("click", () => {
+  isPlaylistMode = !isPlaylistMode;
+  updatePlaylistModeUI();
+  renderList();
+});
+playlistEmailButton.addEventListener("click", () => {
+  if (!playlistSelection.length) return;
+  window.location.href = makePlaylistRequestMailto();
 });
 visualBackButton.addEventListener("click", () => {
   if (isShelfCatalogMode || isGenreCatalogMode) returnToVisualLibrary();

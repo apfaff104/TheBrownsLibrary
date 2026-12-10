@@ -203,6 +203,79 @@ button, a, select { cursor: pointer; }
 
 #library-view[hidden], #detail-view[hidden], #request-view[hidden], #visual-library-view[hidden] { display: none; }
 
+.library-heading-row {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+.library-heading-row h1 { margin: 0; }
+.playlist-mode-button {
+  flex: none;
+  padding: .65rem 1rem;
+  color: var(--floral-white);
+  background: var(--terracotta-clay);
+  border: 0;
+  border-radius: .35rem;
+}
+.playlist-mode-button:hover { background: #743d3a; }
+.catalog-layout { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.catalog-content { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+#library-view.is-playlist-mode .catalog-layout {
+  display: grid;
+  grid-template-columns: minmax(235px, 280px) minmax(0, 1fr);
+  gap: 1.25rem;
+}
+.playlist-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 1rem;
+  background: var(--floral-white);
+  border: 1px solid var(--border-color);
+  border-radius: .45rem;
+}
+.playlist-panel[hidden] { display: none; }
+.playlist-panel h2 { margin: 0 0 .75rem; color: var(--dusty-olive); font-size: 1.35rem; }
+.playlist-items { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.playlist-empty-message { padding: .5rem 0; color: var(--granite); }
+.playlist-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .5rem;
+  padding: .55rem 0;
+  border-bottom: 1px solid var(--border-color);
+}
+.playlist-item-title { overflow-wrap: anywhere; }
+.playlist-item-actions { display: flex; gap: .25rem; }
+.playlist-move-button {
+  width: 1.8rem;
+  height: 1.8rem;
+  min-height: 0;
+  padding: 0;
+  color: var(--dusty-olive);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: .25rem;
+  line-height: 1;
+}
+.playlist-move-button:disabled { cursor: not-allowed; opacity: .45; }
+.playlist-email-button {
+  flex: 0 0 auto;
+  margin-top: 1rem;
+  padding: .65rem 1rem;
+  color: var(--granite);
+  background: var(--sunlit-clay);
+  border: 0;
+  border-radius: .35rem;
+}
+.playlist-email-button:hover:not(:disabled) { background: #b88b47; }
+.playlist-email-button:disabled { cursor: not-allowed; opacity: .55; }
+
 #detail-view, #request-view {
   flex: 1 1 auto;
   min-height: 0;
@@ -338,7 +411,30 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
 }
 .vinyl-list { grid-template-columns: repeat(auto-fill, minmax(232.5px, 1fr)); }
 
-.book-card { min-width: 0; }
+.book-card { position: relative; min-width: 0; }
+.playlist-checkbox {
+  position: absolute;
+  z-index: 2;
+  top: 1.1rem;
+  left: 1.1rem;
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  background: var(--floral-white);
+  border-radius: .3rem;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 25%);
+  cursor: pointer;
+}
+.playlist-checkbox input {
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--terracotta-clay);
+  cursor: pointer;
+}
 .book-link {
   position: relative;
   display: grid;
@@ -461,6 +557,12 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
   .site-header__actions { flex-wrap: wrap; gap: .75rem; }
   .site-title { font-size: 1.4rem; }
   .visual-mode-button { white-space: normal; }
+  .library-heading-row { align-items: flex-start; flex-wrap: wrap; }
+  #library-view.is-playlist-mode .catalog-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(9rem, 30vh) minmax(0, 1fr);
+  }
+  .playlist-panel { max-height: 35vh; }
   .book-detail { grid-template-columns: 1fr; }
   .detail-cover { width: min(65%, 220px); }
 }
