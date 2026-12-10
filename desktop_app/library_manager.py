@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -61,6 +62,10 @@ VINYL_FIELDS = [
     ("label", "Label"),
     ("format", "Format"),
     ("genre", "Genre"),
+    ("side_a", "Disk 1, Side A track list"),
+    ("side_b", "Disk 1, Side B track list"),
+    ("side_2a", "Disk 2, Side A track list"),
+    ("side_2b", "Disk 2, Side B track list"),
     ("discogs_url", "Discogs URL"),
     ("vinyl_cover", "Vinyl cover image"),
     ("shelf", "Bookshelf"),
@@ -84,6 +89,10 @@ CSV_HEADERS = ["Type"] + [label for _key, label in FIELDS] + [
     "Genre",
     "Discogs URL",
     "Vinyl cover image",
+    "side_A",
+    "side_B",
+    "side_2A",
+    "side_2B",
     "checkout_person",
     "checkout_date",
 ]
@@ -373,14 +382,19 @@ def _active_checkouts_unlocked() -> dict[str, dict[str, str]]:
         action_column, identifier_column, date_column, name_column = (
             columns[normalize_header(header)] for header in required
         )
+        title_column = columns.get(normalize_header("Title"))
+        email_column = columns.get(normalize_header("Contact Email"))
         latest_by_identifier = {}
         for row in reader:
             identifier = clean_isbn(row.get(identifier_column, ""))
             if identifier:
                 latest_by_identifier[identifier] = {
                     "Action": row.get(action_column, ""),
+                    "ISBN/UPC": identifier,
+                    "Title": row.get(title_column, "") if title_column else "",
                     "Checkout Date": row.get(date_column, ""),
                     "Name of Person Checking Out": row.get(name_column, ""),
+                    "Contact Email": row.get(email_column, "") if email_column else "",
                 }
 
     return {
@@ -388,6 +402,12 @@ def _active_checkouts_unlocked() -> dict[str, dict[str, str]]:
         for identifier, row in latest_by_identifier.items()
         if (row.get("Action") or "").strip().lower() == "check out"
     }
+
+
+def get_active_checkouts() -> list[dict[str, str]]:
+    with CSV_LOCK:
+        checkouts = _active_checkouts_unlocked()
+    return sorted(checkouts.values(), key=lambda checkout: checkout.get("Title", "").casefold())
 
 
 def _sync_catalog_checkout_status_unlocked(headers: list[str]) -> None:
@@ -685,6 +705,10 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
         "Genre": values.get("genre", ""),
         "Discogs URL": values.get("discogs_url", ""),
         "Vinyl cover image": values.get("vinyl_cover", ""),
+        "side_A": values.get("side_a", ""),
+        "side_B": values.get("side_b", ""),
+        "side_2A": values.get("side_2a", ""),
+        "side_2B": values.get("side_2b", ""),
     }
     with CSV_LOCK:
         _write_csv_row_unlocked(
@@ -836,7 +860,7 @@ class LibraryManager(tk.Tk):
         ttk.Label(self.start_frame, text="or would you like to", style="Prompt.TLabel").pack(pady=(22, 8))
         checkout_menu_button = ttk.Button(
             self.start_frame,
-            text="Check out/ check in",
+            text="Check out/ Check in",
             style="Manual.TButton",
             command=self._open_checkout_form,
         )
@@ -956,6 +980,13 @@ class LibraryManager(tk.Tk):
         ttk.Label(checkout_repository_footer, textvariable=self.repository_status, wraplength=460).grid(
             row=0, column=0, sticky="w", padx=(0, 12)
         )
+        self.view_checked_out_button = ttk.Button(
+            checkout_repository_footer,
+            text="View all Checked out Books",
+            style="Manual.TButton",
+            command=self._show_checked_out_books,
+        )
+        self.view_checked_out_button.grid(row=1, column=0, sticky="w", pady=(8, 0))
         self.checkout_push_button = ttk.Button(
             checkout_repository_footer,
             text="Commit & Push Changes",
@@ -1087,6 +1118,119 @@ class LibraryManager(tk.Tk):
         self.title("Personal Library — Check Out / Check In")
         self.geometry("760x540")
         self.checkout_identifier.focus_set()
+
+    def _show_checked_out_books(self) -> None:
+        try:
+            checkouts = [
+                checkout
+                for checkout in get_active_checkouts()
+                if (item := find_library_item(checkout["ISBN/UPC"])) and item["type"] == "book"
+            ]
+        except (csv.Error, OSError, ValueError) as error:
+            messagebox.showerror("Could not load checked out books", str(error), parent=self)
+            return
+
+        window = tk.Toplevel(self)
+        window.title("Checked out Books")
+        window.geometry("1180x540")
+        window.minsize(920, 360)
+        window.transient(self)
+        container = ttk.Frame(window, padding=16)
+        container.grid(row=0, column=0, sticky="nsew")
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+        container.columnconfigure(0, weight=1)
+        container.rowconfigure(0, weight=1)
+
+        table = tk.Canvas(container, background=FLORAL_WHITE, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=table.yview)
+        table.configure(yscrollcommand=scrollbar.set)
+        table.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        rows = tk.Frame(table, background=FLORAL_WHITE)
+        rows_window = table.create_window((0, 0), window=rows, anchor="nw")
+        rows.bind("<Configure>", lambda _event: table.configure(scrollregion=table.bbox("all")))
+        table.bind("<Configure>", lambda event: table.itemconfigure(rows_window, width=event.width))
+        column_weights = (3, 2, 1, 0)
+        column_minsizes = (280, 240, 150, 400)
+        for column, (weight, minsize) in enumerate(zip(column_weights, column_minsizes)):
+            rows.columnconfigure(column, weight=weight, minsize=minsize)
+
+        for column, label in enumerate(("Book Title", "Name", "Date checked out")):
+            ttk.Label(rows, text=label, style="FormTitle.TLabel").grid(
+                row=0, column=column, sticky="w", padx=(0, 10), pady=(0, 8)
+            )
+        if not checkouts:
+            ttk.Label(rows, text="No books are currently checked out.").grid(
+                row=1, column=0, columnspan=4, sticky="w", pady=12
+            )
+        for index, checkout in enumerate(checkouts):
+            row_number = index * 2 + 1
+            values = (
+                checkout.get("Title", ""),
+                checkout.get("Name of Person Checking Out", ""),
+                checkout.get("Checkout Date", ""),
+            )
+            for column, value in enumerate(values):
+                ttk.Label(rows, text=value, wraplength=260).grid(
+                    row=row_number, column=column, sticky="w", padx=(0, 10), pady=6
+                )
+            actions = ttk.Frame(rows)
+            actions.grid(row=row_number, column=3, sticky="ew", pady=4)
+            ttk.Button(
+                actions,
+                text="Send a Reminder to Return",
+                style="Submit.TButton",
+                command=lambda current=checkout: self._draft_checkout_reminder(current, window),
+            ).pack(side="left", padx=(0, 8))
+            ttk.Button(
+                actions,
+                text="Check Book Back In",
+                style="Manual.TButton",
+                command=lambda current=checkout: self._prefill_checkin(current, window),
+            ).pack(side="left")
+            ttk.Separator(rows, orient="horizontal").grid(
+                row=row_number + 1, column=0, columnspan=4, sticky="ew"
+            )
+
+        window.grab_set()
+
+    def _draft_checkout_reminder(self, checkout: dict[str, str], parent: tk.Toplevel) -> None:
+        email = checkout.get("Contact Email", "").strip()
+        name_parts = checkout.get("Name of Person Checking Out", "").strip().split()
+        title = checkout.get("Title", "").strip()
+        if not email or not name_parts or not title:
+            messagebox.showwarning(
+                "Missing checkout details",
+                "This checkout is missing a name, title, or contact email.",
+                parent=parent,
+            )
+            return
+
+        first_name = name_parts[0]
+        subject = f"Are you finished with {title}?"
+        body = (
+            f"Hey {first_name}! \n Just checking if you are finished reading {title}. \n\n"
+            "If not that's fine just let me know, and if you are let's figure out a time "
+            "you can get it back to me. \n\nThanks! Philip"
+        )
+        mailto_url = (
+            f"mailto:{quote(email, safe='@')}?subject={quote(subject, safe='')}&body={quote(body, safe='')}"
+        )
+        if not webbrowser.open(mailto_url):
+            messagebox.showwarning(
+                "Could not open email",
+                "No email application could open a draft for this checkout.",
+                parent=parent,
+            )
+
+    def _prefill_checkin(self, checkout: dict[str, str], window: tk.Toplevel) -> None:
+        window.destroy()
+        self.checkout_action.set("Check in")
+        self._checkout_type_changed()
+        self.checkout_identifier.delete(0, "end")
+        self.checkout_identifier.insert(0, checkout["ISBN/UPC"])
+        self._lookup_checkout_item()
 
     def _checkout_return(self, _event=None) -> str:
         self.checkout_lookup_button.invoke()

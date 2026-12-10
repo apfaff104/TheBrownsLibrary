@@ -247,6 +247,10 @@ function readItems(csv) {
       format: value(row, "Format"),
       genre: value(row, "Genre"),
       discogsUrl: value(row, "Discogs URL"),
+      sideA: value(row, "side_A"),
+      sideB: value(row, "side_B"),
+      side2A: value(row, "side_2A"),
+      side2B: value(row, "side_2B"),
       checkoutPerson: value(row, "checkout_person"),
       checkoutDate: value(row, "checkout_date"),
     };
@@ -412,6 +416,62 @@ function makeCheckoutStatus(item) {
   return panel;
 }
 
+function makeVinylTrackTable(item) {
+  const sides = [
+    ["Disk 1, Side A", item.sideA],
+    ["Disk 1, Side B", item.sideB],
+    ["Disk 2, Side A", item.side2A],
+    ["Disk 2, Side B", item.side2B],
+  ].map(([label, tracks]) => ({
+    label,
+    tracks: tracks.split("-").map((track) => track.trim()).filter(Boolean),
+  }));
+  if (!sides.some((side) => side.tracks.length)) return null;
+
+  const displayedSides = sides.slice(0, 2);
+  const disk2Sides = sides.slice(2);
+  if (disk2Sides.some((side) => side.tracks.length)) displayedSides.push(...disk2Sides);
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "vinyl-track-table-wrap";
+  const heading = document.createElement("h2");
+  heading.className = "vinyl-track-title";
+  heading.textContent = "Track List";
+  const table = document.createElement("table");
+  table.className = "vinyl-track-table";
+  table.setAttribute("aria-label", `Track listing for ${item.title}`);
+  const header = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const side of displayedSides) {
+    const heading = document.createElement("th");
+    heading.scope = "col";
+    heading.textContent = side.label;
+    headerRow.append(heading);
+  }
+  header.append(headerRow);
+
+  const body = document.createElement("tbody");
+  const trackRow = document.createElement("tr");
+  for (const side of displayedSides) {
+    const cell = document.createElement("td");
+    if (side.tracks.length) {
+      const trackList = document.createElement("ul");
+      trackList.className = "vinyl-track-list";
+      for (const track of side.tracks) {
+        const trackItem = document.createElement("li");
+        trackItem.textContent = track;
+        trackList.append(trackItem);
+      }
+      cell.append(trackList);
+    }
+    trackRow.append(cell);
+  }
+  body.append(trackRow);
+  table.append(header, body);
+  wrapper.append(heading, table);
+  return wrapper;
+}
+
 function renderDetail(index) {
   const item = items[index];
   if (!item) return false;
@@ -432,6 +492,8 @@ function renderDetail(index) {
     addDetailField(copy, "Bookshelf", item.shelf);
     addDetailField(copy, "Notes", item.notes);
     addDetailField(copy, "Tags", item.tags);
+    const trackTable = makeVinylTrackTable(item);
+    if (trackTable) copy.append(trackTable);
     if (item.discogsUrl) {
       const link = document.createElement("a");
       link.href = item.discogsUrl;
