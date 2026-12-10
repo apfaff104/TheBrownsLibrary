@@ -1485,23 +1485,34 @@ class LibraryManager(tk.Tk):
             entries["identifier"] = identifier_entry
             status_message = "Enter an ISBN and look it up."
         else:
+            actions_frame = ttk.Frame(page)
+            actions_frame.grid(row=0, column=0, columnspan=3, sticky="w", pady=6)
             load_csv_button = ttk.Button(
-                page,
+                actions_frame,
                 text="Load Discogs CSV",
                 command=self._select_discogs_csv,
             )
-            load_csv_button.grid(row=0, column=0, columnspan=3, sticky="w", pady=6)
+            load_csv_button.pack(side="left")
+            ttk.Label(actions_frame, text="OR").pack(side="left", padx=12)
+            manual_button = ttk.Button(
+                actions_frame,
+                text="Enter manually",
+                style="Manual.TButton",
+                command=lambda item_type=media_type: self._show_manual_form(item_type),
+            )
+            manual_button.pack(side="left")
             self.repository_action_buttons.append(load_csv_button)
-            status_message = "Load a Discogs collection CSV, or choose Enter manually."
+            status_message = "Load a Discogs collection CSV, or enter the vinyl details manually."
 
         status = tk.StringVar(value=status_message)
-        manual_button = ttk.Button(
-            page,
-            text="Enter manually",
-            style="Manual.TButton",
-            command=lambda item_type=media_type: self._show_manual_form(item_type),
-        )
-        manual_button.grid(row=1, column=2, sticky="ew", pady=(0, 4))
+        if media_type == "book":
+            manual_button = ttk.Button(
+                page,
+                text="Enter manually",
+                style="Manual.TButton",
+                command=lambda item_type=media_type: self._show_manual_form(item_type),
+            )
+            manual_button.grid(row=1, column=2, sticky="ew", pady=(0, 4))
         ttk.Label(page, textvariable=status, wraplength=680).grid(
             row=2, column=0, columnspan=4, sticky="w", pady=(12, 6)
         )
