@@ -83,6 +83,27 @@ const requestNameInput = document.querySelector("#request-name");
 const requestEmailInput = document.querySelector("#request-email");
 const passwordGate = document.querySelector("#password-gate");
 const passwordForm = document.querySelector("#password-form");
+
+function updatePasswordGateBackground() {
+  const now = new Date();
+  const hour = now.getHours();
+  const isDaytime = hour >= 6 && hour < 17;
+  passwordGate.style.setProperty(
+    "--password-gate-image",
+    `url("Assets/library_${isDaytime ? "day" : "night"}.png")`,
+  );
+
+  const nextChange = new Date(now);
+  if (hour < 6 || hour >= 17) {
+    if (hour >= 17) nextChange.setDate(nextChange.getDate() + 1);
+    nextChange.setHours(6, 0, 0, 0);
+  } else {
+    nextChange.setHours(17, 0, 0, 0);
+  }
+  window.setTimeout(updatePasswordGateBackground, nextChange.getTime() - now.getTime());
+}
+
+updatePasswordGateBackground();
 const passwordInput = document.querySelector("#password-input");
 const passwordError = document.querySelector("#password-error");
 const librarySite = document.querySelector("#library-site");

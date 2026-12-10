@@ -63,7 +63,7 @@ body::before {
   place-items: center;
   background:
     linear-gradient(rgb(0 0 0 / 30%), rgb(0 0 0 / 45%)),
-    url("Assets/library.png") center / cover no-repeat;
+    var(--password-gate-image) center / cover no-repeat;
 }
 
 .password-gate__content {

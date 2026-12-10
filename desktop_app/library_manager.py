@@ -49,7 +49,7 @@ VINYL_GENRES = [
     "Christian Contemporary",
     "Vintage Vocals",
     "Christmas",
-    "Other Sesonal",
+    "Other Seasonal",
     "Film",
     "Dance",
     "Other",
