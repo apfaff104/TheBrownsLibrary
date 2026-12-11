@@ -2,6 +2,14 @@ const CSV_URL = "Assets/thebrowns_library.csv";
 const SITE_NAME = "Ex Libris the Brown Family";
 const PASSWORD_SHA256 = "5ad6e73146ad977a7e29f5eb42280781866ee24a4ee3ea2e24a6a5ab51cc1397";
 
+const phoneViewport = window.matchMedia("(max-width: 560px)");
+function updatePhoneZoom() {
+  document.documentElement.style.zoom = phoneViewport.matches ? "75%" : "";
+}
+
+updatePhoneZoom();
+phoneViewport.addEventListener("change", updatePhoneZoom);
+
 const requiredFields = [
   ["title", "Book Title"],
   ["isbn", "ISBN"],
