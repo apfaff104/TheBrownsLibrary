@@ -370,7 +370,7 @@ def _load_barcode_history(history_path: Path, pdf_path: Path) -> list[dict[str, 
         ean13 = str(entry.get("ean13", ""))
         if not title or isbn_to_ean13(isbn) != ean13:
             raise ValueError(f"{history_path.name} contains an invalid barcode entry.")
-        validated_entries.append({"isbn": isbn, "ean13": ean13, "title": title})
+        validated_entries.append({"isbn": ean13, "ean13": ean13, "title": title})
     if not validated_entries and pdf_path.exists():
         raise ValueError(f"{history_path.name} is empty; the existing PDF was left unchanged.")
     return validated_entries
@@ -471,15 +471,14 @@ def append_barcode_to_pdf(
     pdf_path: Path = BARCODE_PDF_FILE,
     history_path: Path = BARCODE_HISTORY_FILE,
 ) -> int:
-    isbn = clean_isbn(identifier)
-    ean13 = isbn_to_ean13(isbn)
+    ean13 = isbn_to_ean13(identifier)
     book_title = title.strip()
     if not book_title:
         raise ValueError("Enter a book title before generating a barcode.")
 
     with BARCODE_LOCK:
         entries = _load_barcode_history(history_path, pdf_path)
-        entries.append({"isbn": isbn, "ean13": ean13, "title": book_title})
+        entries.append({"isbn": ean13, "ean13": ean13, "title": book_title})
         pdf_path.parent.mkdir(parents=True, exist_ok=True)
         history_path.parent.mkdir(parents=True, exist_ok=True)
         temporary_pdf = pdf_path.with_name(pdf_path.name + ".tmp")
@@ -959,6 +958,74 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
             row_values,
             reuse_first_blank=True,
         )
+
+
+def replace_book_identifier_in_csv(
+    old_identifier: str,
+    new_identifier: str,
+    *,
+    dry_run: bool = False,
+) -> bool:
+    old_isbn = normalize_item_identifier(old_identifier, "book")
+    new_isbn = isbn_to_ean13(new_identifier)
+    if old_isbn == new_isbn:
+        return False
+
+    headers = ensure_csv_schema()
+    with CSV_LOCK:
+        with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as catalog_file:
+            reader = csv.DictReader(catalog_file)
+            fieldnames = reader.fieldnames or headers
+            columns = {normalize_header(header): header for header in fieldnames}
+            isbn_column = columns.get(normalize_header("ISBN"))
+            type_column = columns.get(normalize_header("Type"))
+            if isbn_column is None:
+                raise ValueError("The library CSV is missing the ISBN column.")
+            rows = list(reader)
+
+        matching_rows = []
+        for index, row in enumerate(rows):
+            row_type = (row.get(type_column) or "Book").strip().lower() if type_column else "book"
+            if row_type == "book" and clean_isbn(row.get(isbn_column, "")) == old_isbn:
+                matching_rows.append(index)
+        if not matching_rows:
+            return False
+
+        matching_index_set = set(matching_rows)
+        for index, row in enumerate(rows):
+            if index in matching_index_set:
+                continue
+            if clean_isbn(row.get(isbn_column, "")) == new_isbn:
+                raise ValueError(
+                    f"ISBN {new_isbn} is already assigned to another library item; the ISBN was not changed."
+                )
+        if dry_run:
+            return True
+        for index in matching_rows:
+            rows[index][isbn_column] = new_isbn
+
+        checkout_changed = False
+        checkout_headers: list[str] = []
+        checkout_rows: list[dict[str, str]] = []
+        if CHECKOUT_CSV_FILE.exists() and CHECKOUT_CSV_FILE.stat().st_size:
+            with CHECKOUT_CSV_FILE.open("r", newline="", encoding="utf-8-sig") as checkout_file:
+                checkout_reader = csv.DictReader(checkout_file)
+                checkout_headers = checkout_reader.fieldnames or []
+                checkout_columns = {
+                    normalize_header(header): header for header in checkout_headers
+                }
+                identifier_column = checkout_columns.get(normalize_header("ISBN/UPC"))
+                checkout_rows = list(checkout_reader)
+            if identifier_column:
+                for row in checkout_rows:
+                    if clean_isbn(row.get(identifier_column, "")) == old_isbn:
+                        row[identifier_column] = new_isbn
+                        checkout_changed = True
+
+        _replace_csv_rows_unlocked(CSV_FILE, fieldnames, rows)
+        if checkout_changed:
+            _replace_csv_rows_unlocked(CHECKOUT_CSV_FILE, checkout_headers, checkout_rows)
+    return True
 
 
 def update_item_in_csv(item_type: str, identifier: str, values: dict[str, str]) -> bool:
@@ -2283,7 +2350,24 @@ class LibraryManager(tk.Tk):
         identifier = self._get_value("book", "identifier")
         title = self._get_value("book", "title")
         try:
+            ean13 = isbn_to_ean13(identifier)
+            will_update_saved_book = (
+                clean_isbn(identifier) != ean13
+                and replace_book_identifier_in_csv(identifier, ean13, dry_run=True)
+            )
             barcode_count = append_barcode_to_pdf(identifier, title)
+            if clean_isbn(identifier) != ean13:
+                if will_update_saved_book:
+                    replace_book_identifier_in_csv(identifier, ean13)
+                    form["editing_identifier"] = ean13
+                    self._mark_repository_changes_pending()
+                identifier_entry = form["identifier_entry"]
+                was_disabled = identifier_entry.cget("state") == "disabled"
+                if was_disabled:
+                    identifier_entry.configure(state="normal")
+                self._set_value("book", "identifier", ean13)
+                if was_disabled:
+                    identifier_entry.configure(state="disabled")
         except (OSError, ValueError) as error:
             form["status"].set(f"Could not generate barcode: {error}")
             messagebox.showerror("Could not generate barcode", str(error), parent=self)

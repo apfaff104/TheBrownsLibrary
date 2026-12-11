@@ -2,8 +2,7 @@
 desktop_app/credentials.json
 desktop_app/token.json
 Assets/checkout_in_brownslibrary.csv
-Assets/brownlibrary_barcodes_FORPRINT.PDF
-Assets/brownlibrary_barcodes_FORPRINT.json
+
 
 # Python-generated files
 __pycache__/
