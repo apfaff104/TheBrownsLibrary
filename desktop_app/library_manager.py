@@ -25,6 +25,12 @@ CSV_FILE = APP_DIRECTORY.parent / "Assets" / "thebrowns_library.csv"
 SHELF_IMAGE_FILE = APP_DIRECTORY.parent / "Assets" / "bookshelf.png"
 LOGO_LARGE_FILE = APP_DIRECTORY.parent / "Assets" / "ex libris stamp_green_180.png"
 LOGO_SMALL_FILE = APP_DIRECTORY.parent / "Assets" / "ex libris stamp_green_70.png"
+BARCODE_PDF_FILE = APP_DIRECTORY.parent / "Assets" / "brownlibrary_barcodes_FORPRINT.PDF"
+BARCODE_HISTORY_FILE = APP_DIRECTORY.parent / "Assets" / "brownlibrary_barcodes_FORPRINT.json"
+BARCODE_LOCK = threading.Lock()
+BARCODE_COLUMNS = 6
+BARCODE_ROWS = 10
+BARCODES_PER_PAGE = BARCODE_COLUMNS * BARCODE_ROWS
 DUSTY_OLIVE = "#5a735b"
 GRANITE = "#415141"
 SUNLIT_CLAY = "#d0a157"
@@ -91,6 +97,7 @@ def vinyl_track_fields_for_disk_count(disk_count: str | int) -> set[str]:
 
 VINYL_FIELDS = [
     ("title", "Album title"),
+    ("quantity", "Quantity"),
     ("artist", "Artist"),
     ("year", "Year"),
     ("label", "Label"),
@@ -113,6 +120,7 @@ VINYL_FIELDS = [
 ]
 BOOK_FORM_FIELDS = [
     ("title", "Book Title"),
+    ("quantity", "Quantity"),
     ("cover", "Book cover image"),
     ("pages", "page length"),
     ("shelf", "Bookshelf"),
@@ -139,6 +147,7 @@ CSV_HEADERS = ["Type"] + [label for _key, label in FIELDS] + [
     "side_H",
     "checkout_person",
     "checkout_date",
+    "Quantity",
 ]
 CHECKOUT_CSV_FILE = APP_DIRECTORY.parent / "Assets" / "checkout_in_brownslibrary.csv"
 CHECKOUT_HEADERS = [
@@ -296,6 +305,191 @@ def normalize_item_identifier(value: str, item_type: str) -> str:
     return identifier
 
 
+def normalize_quantity(value: str) -> str:
+    quantity = value.strip() or "1"
+    if not re.fullmatch(r"[0-9]+", quantity):
+        raise ValueError("Quantity must be a positive whole number.")
+    try:
+        count = int(quantity)
+    except ValueError as error:
+        raise ValueError("Quantity must be a positive whole number.") from error
+    if count < 1:
+        raise ValueError("Quantity must be a positive whole number.")
+    return quantity
+
+
+def isbn13_check_digit(first_twelve_digits: str) -> str:
+    if not re.fullmatch(r"[0-9]{12}", first_twelve_digits):
+        raise ValueError("An ISBN-13 must begin with twelve digits.")
+    weighted_sum = sum(
+        int(digit) * (1 if index % 2 == 0 else 3)
+        for index, digit in enumerate(first_twelve_digits)
+    )
+    return str((-weighted_sum) % 10)
+
+
+def isbn_to_ean13(value: str) -> str:
+    isbn = clean_isbn(value)
+    if re.fullmatch(r"[0-9]{9}[0-9X]", isbn):
+        weighted_sum = sum(
+            int(digit) * (10 - index)
+            for index, digit in enumerate(isbn[:9])
+        )
+        check_value = (-weighted_sum) % 11
+        expected_check_digit = "X" if check_value == 10 else str(check_value)
+        if isbn[-1] != expected_check_digit:
+            raise ValueError("The ISBN-10 check digit is invalid.")
+        first_twelve_digits = "978" + isbn[:9]
+        return first_twelve_digits + isbn13_check_digit(first_twelve_digits)
+    if re.fullmatch(r"[0-9]{13}", isbn) and isbn.startswith(("978", "979")):
+        if isbn[-1] == isbn13_check_digit(isbn[:12]):
+            return isbn
+    raise ValueError("Enter a valid ISBN-10 or ISBN-13.")
+
+
+def _load_barcode_history(history_path: Path, pdf_path: Path) -> list[dict[str, str]]:
+    if not history_path.exists():
+        if pdf_path.exists():
+            raise ValueError(
+                f"{pdf_path.name} exists without its history file; it was left unchanged."
+            )
+        return []
+    try:
+        entries = json.loads(history_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{history_path.name} contains invalid barcode history.") from error
+    if not isinstance(entries, list):
+        raise ValueError(f"{history_path.name} must contain a list of barcode entries.")
+
+    validated_entries = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{history_path.name} contains an invalid barcode entry.")
+        isbn = clean_isbn(str(entry.get("isbn", "")))
+        title = str(entry.get("title", "")).strip()
+        ean13 = str(entry.get("ean13", ""))
+        if not title or isbn_to_ean13(isbn) != ean13:
+            raise ValueError(f"{history_path.name} contains an invalid barcode entry.")
+        validated_entries.append({"isbn": isbn, "ean13": ean13, "title": title})
+    if not validated_entries and pdf_path.exists():
+        raise ValueError(f"{history_path.name} is empty; the existing PDF was left unchanged.")
+    return validated_entries
+
+
+def _fit_barcode_title(title: str, width: float, font_size: float = 5.5) -> list[str]:
+    from reportlab.lib.utils import simpleSplit
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    lines = simpleSplit(" ".join(title.split()), "Helvetica", font_size, width)
+    if len(lines) > 3:
+        lines = lines[:3]
+        final_line = lines[-1]
+        while final_line and stringWidth(final_line + "…", "Helvetica", font_size) > width:
+            final_line = final_line[:-1]
+        lines[-1] = final_line.rstrip() + "…"
+    for index, line in enumerate(lines):
+        if stringWidth(line, "Helvetica", font_size) > width:
+            while line and stringWidth(line + "…", "Helvetica", font_size) > width:
+                line = line[:-1]
+            lines[index] = line.rstrip() + "…"
+    return lines or [""]
+
+
+def generate_barcode_pdf(entries: list[dict[str, str]], pdf_path: Path) -> int:
+    if not entries:
+        raise ValueError("At least one barcode is required to make a PDF.")
+    try:
+        from reportlab.graphics.barcode import createBarcodeDrawing
+        from reportlab.lib.pagesizes import letter
+        from reportlab.pdfgen.canvas import Canvas
+    except ModuleNotFoundError as error:
+        raise ValueError(
+            "Barcode PDF support requires ReportLab. In the Python environment used to "
+            "run this program, install dependencies with: python -m pip install -r requirements-build.txt"
+        ) from error
+
+    page_width, page_height = letter
+    tile_width = 1.25 * 72
+    tile_height = 1.0 * 72
+    margin_x = (page_width - BARCODE_COLUMNS * tile_width) / 2
+    margin_y = (page_height - BARCODE_ROWS * tile_height) / 2
+    pdf: Canvas = Canvas(str(pdf_path), pagesize=letter, pageCompression=1)
+    pdf.setTitle("Brown Family Library Barcodes")
+
+    for index, entry in enumerate(entries):
+        if index and index % BARCODES_PER_PAGE == 0:
+            pdf.showPage()
+        slot = index % BARCODES_PER_PAGE
+        column = slot % BARCODE_COLUMNS
+        row = slot // BARCODE_COLUMNS
+        x = margin_x + column * tile_width
+        y = page_height - margin_y - (row + 1) * tile_height
+        center_x = x + tile_width / 2
+
+        isbn_label = f"ISBN {entry['isbn']}"
+        pdf.setFont("Helvetica", 6)
+        pdf.drawCentredString(center_x, y + 62, isbn_label)
+
+        barcode = createBarcodeDrawing(
+            "EAN13",
+            value=entry["ean13"][:12],
+            barHeight=38,
+            humanReadable=False,
+            quiet=True,
+        )
+        scale = min(84 / barcode.width, 32 / barcode.height)
+        barcode_width = barcode.width * scale
+        pdf.saveState()
+        pdf.translate(
+            x + (tile_width - barcode_width) / 2,
+            y + 23,
+        )
+        pdf.scale(scale, scale)
+        barcode.drawOn(pdf, 0, 0)
+        pdf.restoreState()
+
+        title_lines = _fit_barcode_title(entry["title"], tile_width - 8)
+        pdf.setFont("Helvetica", 5.5)
+        for line_index, line in enumerate(reversed(title_lines)):
+            pdf.drawCentredString(center_x, y + 3 + line_index * 6, line)
+
+    pdf.save()
+    return (len(entries) + BARCODES_PER_PAGE - 1) // BARCODES_PER_PAGE
+
+
+def append_barcode_to_pdf(
+    identifier: str,
+    title: str,
+    pdf_path: Path = BARCODE_PDF_FILE,
+    history_path: Path = BARCODE_HISTORY_FILE,
+) -> int:
+    isbn = clean_isbn(identifier)
+    ean13 = isbn_to_ean13(isbn)
+    book_title = title.strip()
+    if not book_title:
+        raise ValueError("Enter a book title before generating a barcode.")
+
+    with BARCODE_LOCK:
+        entries = _load_barcode_history(history_path, pdf_path)
+        entries.append({"isbn": isbn, "ean13": ean13, "title": book_title})
+        pdf_path.parent.mkdir(parents=True, exist_ok=True)
+        history_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_pdf = pdf_path.with_name(pdf_path.name + ".tmp")
+        temporary_history = history_path.with_name(history_path.name + ".tmp")
+        try:
+            generate_barcode_pdf(entries, temporary_pdf)
+            temporary_history.write_text(
+                json.dumps(entries, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            temporary_history.replace(history_path)
+            temporary_pdf.replace(pdf_path)
+        finally:
+            temporary_pdf.unlink(missing_ok=True)
+            temporary_history.unlink(missing_ok=True)
+    return len(entries)
+
+
 def _csv_row_has_data(row: dict) -> bool:
     for value in row.values():
         values = value if isinstance(value, list) else [value]
@@ -391,6 +585,29 @@ def find_library_item(identifier: str) -> dict[str, str] | None:
                         "title": (row.get(title_column) or "").strip(),
                         "type": "vinyl" if item_type == "vinyl" else "book",
                     }
+    return None
+
+
+def find_book_details(identifier: str) -> dict[str, str] | None:
+    ensure_csv_schema()
+    normalized_identifier = clean_isbn(identifier)
+    with CSV_LOCK:
+        with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as csv_file:
+            reader = csv.DictReader(csv_file)
+            columns = {normalize_header(header): header for header in reader.fieldnames or []}
+            for row in reader:
+                type_column = columns.get(normalize_header("Type"), "Type")
+                isbn_column = columns.get(normalize_header("ISBN"), "ISBN")
+                row_type = (row.get(type_column) or "Book").strip().lower()
+                if row_type == "book" and clean_isbn(row.get(isbn_column, "")) == normalized_identifier:
+                    values = {
+                        key: (row.get(columns.get(normalize_header(label), label)) or "").strip()
+                        for key, label in FIELDS
+                    }
+                    values["identifier"] = normalized_identifier
+                    quantity_column = columns.get(normalize_header("Quantity"), "Quantity")
+                    values["quantity"] = (row.get(quantity_column) or "1").strip() or "1"
+                    return values
     return None
 
 
@@ -606,15 +823,31 @@ def ensure_csv_schema() -> list[str]:
 
         expected_columns = {normalize_header(header) for header in CSV_HEADERS}
         legacy_columns = set(LEGACY_VINYL_TRACK_COLUMNS)
-        headers = CSV_HEADERS + [
+        quantity_column = normalize_header("Quantity")
+        headers = [
+            header for header in CSV_HEADERS
+            if normalize_header(header) != quantity_column
+        ] + [
             header for header in old_headers
             if normalize_header(header) not in expected_columns
             and normalize_header(header) not in legacy_columns
-        ]
+        ] + ["Quantity"]
         has_legacy_track_columns = any(
             normalize_header(header) in legacy_columns for header in old_headers
         )
-        if all(normalize_header(header) in old_columns for header in CSV_HEADERS) and not has_legacy_track_columns:
+        quantity_header = next(
+            (header for header in old_headers if normalize_header(header) == normalize_header("Quantity")),
+            None,
+        )
+        has_unset_quantities = quantity_header is None or any(
+            not (row.get(quantity_header) or "").strip() for row in rows
+        )
+        if (
+            old_headers == headers
+            and all(normalize_header(header) in old_columns for header in CSV_HEADERS)
+            and not has_legacy_track_columns
+            and not has_unset_quantities
+        ):
             return old_headers
 
         legacy_sources = {
@@ -634,6 +867,8 @@ def ensure_csv_schema() -> list[str]:
                     for header in headers:
                         normalized_header = normalize_header(header)
                         value = normalized_row.get(normalized_header, "")
+                        if normalized_header == normalize_header("Quantity") and not value:
+                            value = "1"
                         legacy_source = legacy_sources.get(normalized_header)
                         if not value and legacy_source:
                             value = normalized_row.get(legacy_source, "")
@@ -673,13 +908,14 @@ def csv_contains_identifier(identifier: str, item_type: str) -> bool:
             return False
 
 
-def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
-    headers = ensure_csv_schema()
+def _item_csv_values(item_type: str, values: dict[str, str]) -> dict[str, str]:
+    quantity = normalize_quantity(values.get("quantity", "1"))
     disk_count = normalize_vinyl_disk_count(values.get("disk_count", "4") or "1")
-    row_values = {
+    return {
         "Type": "Book" if item_type == "book" else "Vinyl",
         "Book Title": values.get("title", ""),
         "ISBN": normalize_item_identifier(values.get("identifier", ""), item_type),
+        "Quantity": quantity,
         "Book cover image": values.get("cover", ""),
         "page length": values.get("pages", ""),
         "Bookshelf": values.get("shelf", ""),
@@ -703,6 +939,11 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
         "side_G": values.get("side_g", "") if disk_count >= 4 else "",
         "side_H": values.get("side_h", "") if disk_count >= 4 else "",
     }
+
+
+def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
+    headers = ensure_csv_schema()
+    row_values = _item_csv_values(item_type, values)
     with CSV_LOCK:
         _write_csv_row_unlocked(
             CSV_FILE,
@@ -710,6 +951,34 @@ def append_item_to_csv(item_type: str, values: dict[str, str]) -> None:
             row_values,
             reuse_first_blank=True,
         )
+
+
+def update_item_in_csv(item_type: str, identifier: str, values: dict[str, str]) -> bool:
+    headers = ensure_csv_schema()
+    normalized_identifier = clean_isbn(identifier)
+    updated_values = _item_csv_values(item_type, values)
+    with CSV_LOCK:
+        with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as csv_file:
+            reader = csv.DictReader(csv_file)
+            columns = {normalize_header(header): header for header in headers}
+            rows = [_normalize_csv_row(row, headers) for row in reader]
+        updates = {normalize_header(key): value for key, value in updated_values.items()}
+        updated = False
+        for row in rows:
+            row_type = (row.get(columns.get(normalize_header("Type"), "Type")) or "Book").strip().lower()
+            row_identifier = row.get(columns.get(normalize_header("ISBN"), "ISBN"), "")
+            if (
+                not updated
+                and row_type == item_type.lower()
+                and clean_isbn(row_identifier) == normalized_identifier
+            ):
+                for header in headers:
+                    if normalize_header(header) in updates:
+                        row[header] = updates[normalize_header(header)]
+                updated = True
+        if updated:
+            _replace_csv_rows_unlocked(CSV_FILE, headers, rows)
+    return updated
 
 
 def discogs_release_id(value: str) -> str:
@@ -807,7 +1076,10 @@ def import_discogs_collection_csv(export_path: str | Path) -> dict[str, int]:
                 counts["updated" if changed else "unchanged"] += 1
                 continue
 
-            new_row = {header: "" for header in fieldnames}
+            new_row = {
+                header: "1" if normalize_header(header) == normalize_header("Quantity") else ""
+                for header in fieldnames
+            }
             new_row.update(values)
             existing_rows.append(new_row)
             rows_by_release_id[release_id] = [new_row]
@@ -873,6 +1145,12 @@ class LibraryManager(tk.Tk):
             foreground=[("active", GRANITE)],
         )
         style.configure("Submit.TButton", background=TERRACOTTA_CLAY, foreground=FLORAL_WHITE, padding=(12, 8), borderwidth=0)
+        style.configure("Cancel.TButton", background=TERRACOTTA_CLAY, foreground=FLORAL_WHITE, padding=(12, 8), borderwidth=0)
+        style.map("Cancel.TButton", background=[("pressed", "#743d3a"), ("active", "#804742")])
+        style.configure("Continue.TButton", background=DUSTY_OLIVE, foreground=FLORAL_WHITE, padding=(12, 8), borderwidth=0)
+        style.map("Continue.TButton", background=[("pressed", GRANITE), ("active", "#49614a")])
+        style.configure("Barcode.TButton", background="#325D7A", foreground=FLORAL_WHITE, padding=(12, 8), borderwidth=0)
+        style.map("Barcode.TButton", background=[("pressed", "#1f3c50"), ("active", "#26485f")])
         style.map(
             "Submit.TButton",
             background=[("disabled", "#E7D6D5"), ("pressed", "#743d3a"), ("active", "#804742")],
@@ -1570,6 +1848,10 @@ class LibraryManager(tk.Tk):
                 )
                 widget.grid(row=row, column=1, sticky="nsew", pady=5)
                 details_frame.rowconfigure(row, weight=1)
+            elif key == "quantity":
+                widget = ttk.Entry(details_frame)
+                widget.insert(0, "1")
+                widget.grid(row=row, column=1, sticky="ew", pady=5)
             elif key == "shelf":
                 shelf_controls = ttk.Frame(details_frame)
                 shelf_controls.grid(row=row, column=1, sticky="ew", pady=5)
@@ -1597,15 +1879,25 @@ class LibraryManager(tk.Tk):
                 track_field_widgets.setdefault(disk, []).extend((field_label, widget))
 
         buttons = ttk.Frame(details_frame)
-        buttons.grid(row=len(fields), column=0, columnspan=2, sticky="e", pady=(8, 0))
+        buttons.grid(row=len(fields), column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        buttons.columnconfigure(0, weight=1)
+        if media_type == "book":
+            ttk.Button(
+                buttons,
+                text="Generate Barcode",
+                style="Barcode.TButton",
+                command=self._generate_barcode,
+            ).grid(row=0, column=0, sticky="w", padx=5)
+        actions = ttk.Frame(buttons)
+        actions.grid(row=0, column=1, sticky="e")
         ttk.Button(
-            buttons,
+            actions,
             text="Start over",
             command=lambda item_type=media_type: self._clear_form(item_type),
         ).pack(side="left", padx=5)
-        add_label = "Add book to library" if media_type == "book" else "Add vinyl to library"
+        add_label = "Add Book to Library" if media_type == "book" else "Add vinyl to library"
         add_button = ttk.Button(
-            buttons,
+            actions,
             text=add_label,
             command=lambda item_type=media_type: self._add_item(item_type),
         )
@@ -1634,6 +1926,7 @@ class LibraryManager(tk.Tk):
             "details_container": details_container,
             "status": status,
             "track_field_widgets": track_field_widgets,
+            "editing_identifier": None,
         }
         if media_type == "vinyl":
             self._update_vinyl_track_fields()
@@ -1760,9 +2053,12 @@ class LibraryManager(tk.Tk):
 
     def _show_manual_form(self, media_type: str) -> None:
         form = self.forms[media_type]
+        form["editing_identifier"] = None
+        if form["identifier_entry"] is not None:
+            form["identifier_entry"].configure(state="normal")
         for key in form["entries"]:
             if key != "identifier":
-                self._set_value(media_type, key, "")
+                self._set_value(media_type, key, "1" if key == "quantity" else "")
         if media_type == "vinyl":
             self._set_value(media_type, "disk_count", "1")
             self._update_vinyl_track_fields()
@@ -1778,11 +2074,32 @@ class LibraryManager(tk.Tk):
             form["status"].set("Enter a valid 10- or 13-character ISBN.")
             return
 
+        form["editing_identifier"] = None
+        form["identifier_entry"].configure(state="normal")
         self._set_value(media_type, "identifier", identifier)
         for key in form["entries"]:
             if key != "identifier":
-                self._set_value(media_type, key, "")
+                self._set_value(media_type, key, "1" if key == "quantity" else "")
         self._hide_details(media_type)
+        try:
+            values = find_book_details(identifier)
+            if values:
+                if not self._confirm_edit_existing_book():
+                    self._clear_form(media_type)
+                    form["status"].set("Editing cancelled. Enter an ISBN to look up a book.")
+                    return
+                for key in form["entries"]:
+                    self._set_value(media_type, key, values.get(key, "1" if key == "quantity" else ""))
+                form["editing_identifier"] = identifier
+                form["identifier_entry"].configure(state="disabled")
+                self._show_details(media_type)
+                form["status"].set("Existing book loaded. Edit its details, then add it to the library.")
+                return
+        except (csv.Error, OSError, ValueError) as error:
+            form["status"].set(f"Could not check the library: {error}")
+            messagebox.showerror("Could not check the library", str(error), parent=self)
+            return
+
         form["status"].set("Looking up ISBN in Google Books…")
         threading.Thread(target=self._lookup_worker, args=(media_type, identifier), daemon=True).start()
 
@@ -1807,7 +2124,7 @@ class LibraryManager(tk.Tk):
             values = dict(item)
             values["identifier"] = item.get("identifier", item.get("isbn", identifier))
             for key in form["entries"]:
-                self._set_value(media_type, key, values.get(key, ""))
+                self._set_value(media_type, key, values.get(key, "1" if key == "quantity" else ""))
             self._show_details(media_type)
             form["status"].set("Found in Google Books. Review and edit the details before saving.")
         else:
@@ -1819,8 +2136,11 @@ class LibraryManager(tk.Tk):
 
     def _clear_form(self, media_type: str) -> None:
         form = self.forms[media_type]
+        form["editing_identifier"] = None
+        if form["identifier_entry"] is not None:
+            form["identifier_entry"].configure(state="normal")
         for key in form["entries"]:
-            self._set_value(media_type, key, "")
+            self._set_value(media_type, key, "1" if key == "quantity" else "")
         if media_type == "vinyl":
             self._set_value(media_type, "disk_count", "1")
             self._update_vinyl_track_fields()
@@ -1832,6 +2152,85 @@ class LibraryManager(tk.Tk):
         )
         focus_widget = form["identifier_entry"] or form["load_csv_button"]
         focus_widget.focus_set()
+
+    def _confirm_edit_existing_book(self) -> bool:
+        dialog = tk.Toplevel(self)
+        dialog.configure(background=FLORAL_WHITE)
+        dialog.title("Book already in library")
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        dialog.geometry("500x170")
+        result = {"edit": False}
+
+        def edit_book() -> None:
+            result["edit"] = True
+            dialog.destroy()
+
+        content = ttk.Frame(dialog, padding=16)
+        content.pack(fill="both", expand=True)
+        ttk.Label(
+            content,
+            text="This book is already in your library. Would you like to edit its details?",
+            wraplength=460,
+        ).pack(fill="x", expand=True)
+        buttons = ttk.Frame(content)
+        buttons.pack(anchor="e", pady=(12, 0))
+        ttk.Button(buttons, text="Cancel", style="Cancel.TButton", command=dialog.destroy).pack(side="right", padx=(8, 0))
+        edit_button = ttk.Button(buttons, text="Edit", style="Continue.TButton", command=edit_book)
+        edit_button.pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.bind("<Return>", lambda _event: edit_book())
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        dialog.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - dialog.winfo_width()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - dialog.winfo_height()) // 2
+        dialog.geometry(f"+{x}+{y}")
+        edit_button.focus_set()
+        self.wait_window(dialog)
+        return result["edit"]
+
+    def _confirm_overwrite_book(self) -> bool:
+        dialog = tk.Toplevel(self)
+        dialog.configure(background=FLORAL_WHITE)
+        dialog.title("Confirm book update")
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        dialog.geometry("500x170")
+        result = {"continue": False}
+
+        def continue_editing() -> None:
+            result["continue"] = True
+            dialog.destroy()
+
+        content = ttk.Frame(dialog, padding=16)
+        content.pack(fill="both", expand=True)
+        ttk.Label(
+            content,
+            text="This will overwrite the previous information stored for this book...",
+            wraplength=460,
+        ).pack(fill="x", expand=True)
+        buttons = ttk.Frame(content)
+        buttons.pack(anchor="e", pady=(12, 0))
+        ttk.Button(buttons, text="Cancel", style="Cancel.TButton", command=dialog.destroy).pack(side="right", padx=(8, 0))
+        continue_button = ttk.Button(
+            buttons,
+            text="Continue",
+            style="Continue.TButton",
+            command=continue_editing,
+        )
+        continue_button.pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.bind("<Return>", lambda _event: continue_editing())
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        dialog.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - dialog.winfo_width()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - dialog.winfo_height()) // 2
+        dialog.geometry(f"+{x}+{y}")
+        continue_button.focus_set()
+        self.wait_window(dialog)
+        return result["continue"]
 
     def _confirm_duplicate_identifier(self, media_type: str) -> bool:
         item_name = "book" if media_type == "book" else "vinyl record"
@@ -1871,6 +2270,34 @@ class LibraryManager(tk.Tk):
         self.wait_window(dialog)
         return result["continue"]
 
+    def _generate_barcode(self) -> None:
+        form = self.forms["book"]
+        identifier = self._get_value("book", "identifier")
+        title = self._get_value("book", "title")
+        try:
+            barcode_count = append_barcode_to_pdf(identifier, title)
+        except (OSError, ValueError) as error:
+            form["status"].set(f"Could not generate barcode: {error}")
+            messagebox.showerror("Could not generate barcode", str(error), parent=self)
+            return
+
+        if barcode_count % BARCODES_PER_PAGE == 0:
+            messagebox.showinfo(
+                "Barcode sheet ready",
+                "A full sheet of barcodes has been compiled and is ready to print!",
+                parent=self,
+            )
+            return
+        count_on_current_sheet = (barcode_count - 1) % BARCODES_PER_PAGE + 1
+        form["status"].set(
+            f"Barcode added to the print PDF ({count_on_current_sheet} of {BARCODES_PER_PAGE} on this sheet)."
+        )
+        messagebox.showinfo(
+            "Barcode generated",
+            f"Barcode generated and added to {BARCODE_PDF_FILE.name}.",
+            parent=self,
+        )
+
     def _add_item(self, media_type: str) -> None:
         form = self.forms[media_type]
         values = {key: self._get_value(media_type, key) for key in form["entries"]}
@@ -1880,6 +2307,11 @@ class LibraryManager(tk.Tk):
             return
         if media_type == "book" and values["pages"] and not values["pages"].isdigit():
             messagebox.showerror("Invalid page length", "Page length must be a whole number or blank.", parent=self)
+            return
+        try:
+            values["quantity"] = normalize_quantity(values.get("quantity", ""))
+        except ValueError as error:
+            messagebox.showerror("Invalid quantity", str(error), parent=self)
             return
         if media_type == "vinyl" and values["genre"] not in VINYL_GENRES:
             messagebox.showerror("Genre required", "Select a genre before adding the vinyl record.", parent=self)
@@ -1899,24 +2331,49 @@ class LibraryManager(tk.Tk):
             form["status"].set(f"Could not check identifier: {error}")
             messagebox.showerror("Could not check identifier", str(error), parent=self)
             return
-        if duplicate and not self._confirm_duplicate_identifier(media_type):
+        editing_identifier = form.get("editing_identifier")
+        if editing_identifier:
+            if values["identifier"] != editing_identifier:
+                messagebox.showerror(
+                    "ISBN cannot be changed",
+                    "Start a new book entry to use a different ISBN.",
+                    parent=self,
+                )
+                return
+            if not self._confirm_overwrite_book():
+                return
+        elif duplicate and not self._confirm_duplicate_identifier(media_type):
             return
         item_name = "book" if media_type == "book" else "vinyl"
         form["status"].set(f"Saving {item_name} to the local catalogue…")
-        threading.Thread(target=self._save_worker, args=(media_type, values), daemon=True).start()
+        threading.Thread(
+            target=self._save_worker,
+            args=(media_type, values, editing_identifier),
+            daemon=True,
+        ).start()
 
-    def _save_worker(self, media_type: str, values: dict[str, str]) -> None:
+    def _save_worker(
+        self,
+        media_type: str,
+        values: dict[str, str],
+        editing_identifier: str | None,
+    ) -> None:
         try:
-            append_item_to_csv(media_type, values)
-            self.after(0, self._save_success, media_type)
+            if editing_identifier:
+                if not update_item_in_csv(media_type, editing_identifier, values):
+                    raise ValueError("The existing book could not be found in the library.")
+            else:
+                append_item_to_csv(media_type, values)
+            self.after(0, self._save_success, media_type, bool(editing_identifier))
         except (csv.Error, OSError, ValueError) as error:
             self.after(0, self.forms[media_type]["status"].set, f"Could not save item: {error}")
             self.after(0, messagebox.showerror, "Could not save item", str(error))
 
-    def _save_success(self, media_type: str) -> None:
+    def _save_success(self, media_type: str, was_editing: bool = False) -> None:
         self._clear_form(media_type)
         item_name = "Book" if media_type == "book" else "Vinyl"
-        self.forms[media_type]["status"].set(f"{item_name} added to the local catalog.")
+        action = "updated" if was_editing else "added"
+        self.forms[media_type]["status"].set(f"{item_name} {action} in the local catalog.")
         self._mark_repository_changes_pending()
 
 

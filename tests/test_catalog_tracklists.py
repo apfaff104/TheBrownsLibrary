@@ -10,7 +10,10 @@ from desktop_app import library_manager
 class VinylTracklistTests(unittest.TestCase):
     def test_schema_migration_and_vinyl_save_preserve_track_lists(self):
         track_columns = ["side_A", "side_B", "side_C", "side_D", "side_E", "side_F", "side_G", "side_H"]
-        old_headers = [header for header in library_manager.CSV_HEADERS if header not in track_columns]
+        old_headers = [
+            header for header in library_manager.CSV_HEADERS
+            if header not in track_columns and header != "Quantity"
+        ]
         old_headers.extend(["side_A", "side_B", "side_2A", "side_2B", "side_3A", "side_3B"])
 
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -62,7 +65,9 @@ class VinylTracklistTests(unittest.TestCase):
         self.assertTrue(all(column in headers for column in track_columns))
         self.assertTrue(all(column in final_headers for column in track_columns))
         self.assertEqual(rows[0]["Book Title"], "Existing Book")
+        self.assertEqual(rows[0]["Quantity"], "1")
         self.assertEqual(rows[1]["Type"], "Vinyl")
+        self.assertEqual(rows[1]["Quantity"], "1")
         self.assertEqual(rows[1]["side_A"], "Legacy Side A")
         self.assertEqual(rows[1]["side_B"], "Legacy Side B")
         self.assertEqual(rows[1]["side_C"], "Legacy Side C")
@@ -128,6 +133,109 @@ class VinylTracklistTests(unittest.TestCase):
         self.assertEqual(row["side_F"], "")
         self.assertEqual(row["side_G"], "")
         self.assertEqual(row["side_H"], "")
+
+
+class CatalogQuantityAndEditTests(unittest.TestCase):
+    def test_migration_moves_quantity_to_the_final_column(self):
+        old_headers = [header for header in library_manager.CSV_HEADERS if header != "Quantity"]
+        old_headers.insert(old_headers.index("Artist"), "Quantity")
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            catalog_file = Path(temporary_directory) / "catalog.csv"
+            with catalog_file.open("w", newline="", encoding="utf-8") as catalog:
+                writer = csv.DictWriter(catalog, fieldnames=old_headers)
+                writer.writeheader()
+                writer.writerow({"Type": "Book", "Book Title": "Existing", "Quantity": "4"})
+            with patch.object(library_manager, "CSV_FILE", catalog_file):
+                headers = library_manager.ensure_csv_schema()
+                with catalog_file.open("r", newline="", encoding="utf-8-sig") as catalog:
+                    row = next(csv.DictReader(catalog))
+
+        self.assertEqual(headers[-1], "Quantity")
+        self.assertEqual(row["Quantity"], "4")
+
+    def test_schema_migration_fills_blank_quantities(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            catalog_file = Path(temporary_directory) / "catalog.csv"
+            with catalog_file.open("w", newline="", encoding="utf-8") as catalog:
+                writer = csv.DictWriter(catalog, fieldnames=library_manager.CSV_HEADERS)
+                writer.writeheader()
+                writer.writerow({"Type": "Book", "Book Title": "No quantity yet"})
+            with patch.object(library_manager, "CSV_FILE", catalog_file):
+                library_manager.ensure_csv_schema()
+                with catalog_file.open("r", newline="", encoding="utf-8-sig") as catalog:
+                    row = next(csv.DictReader(catalog))
+
+        self.assertEqual(row["Quantity"], "1")
+
+    def test_book_update_replaces_existing_row_and_preserves_checkout_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            catalog_file = Path(temporary_directory) / "catalog.csv"
+            with patch.object(library_manager, "CSV_FILE", catalog_file):
+                library_manager.ensure_csv_schema()
+                library_manager.append_item_to_csv(
+                    "book",
+                    {
+                        "title": "Original title",
+                        "identifier": "9780000000001",
+                        "quantity": "2",
+                        "cover": "https://example.com/cover.jpg",
+                    },
+                )
+                with catalog_file.open("r", newline="", encoding="utf-8-sig") as catalog:
+                    rows_before = list(csv.DictReader(catalog))
+                    rows_before[0]["checkout_person"] = "Reader"
+                    rows_before[0]["checkout_date"] = "2026-12-01"
+                with catalog_file.open("w", newline="", encoding="utf-8") as catalog:
+                    writer = csv.DictWriter(catalog, fieldnames=library_manager.CSV_HEADERS)
+                    writer.writeheader()
+                    writer.writerows(rows_before)
+
+                updated = library_manager.update_item_in_csv(
+                    "book",
+                    "9780000000001",
+                    {
+                        "title": "Updated title",
+                        "identifier": "9780000000001",
+                        "quantity": "3",
+                        "cover": "https://example.com/new-cover.jpg",
+                    },
+                )
+                details = library_manager.find_book_details("9780000000001")
+                with catalog_file.open("r", newline="", encoding="utf-8-sig") as catalog:
+                    rows_after = list(csv.DictReader(catalog))
+
+        self.assertTrue(updated)
+        self.assertEqual(len(rows_after), 1)
+        self.assertEqual(rows_after[0]["Book Title"], "Updated title")
+        self.assertEqual(rows_after[0]["Quantity"], "3")
+        self.assertEqual(rows_after[0]["checkout_person"], "Reader")
+        self.assertEqual(rows_after[0]["checkout_date"], "2026-12-01")
+        self.assertEqual(details["quantity"], "3")
+        self.assertEqual(details["cover"], "https://example.com/new-cover.jpg")
+
+    def test_save_defaults_quantity_to_one_and_rejects_non_positive_values(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            catalog_file = Path(temporary_directory) / "catalog.csv"
+            with patch.object(library_manager, "CSV_FILE", catalog_file):
+                library_manager.ensure_csv_schema()
+                library_manager.append_item_to_csv(
+                    "book",
+                    {"title": "Default quantity", "identifier": "9780000000002"},
+                )
+                with self.assertRaisesRegex(ValueError, "positive whole number"):
+                    library_manager.append_item_to_csv(
+                        "book",
+                        {
+                            "title": "Invalid quantity",
+                            "identifier": "9780000000003",
+                            "quantity": "0",
+                        },
+                    )
+                with catalog_file.open("r", newline="", encoding="utf-8-sig") as catalog:
+                    rows = list(csv.DictReader(catalog))
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["Quantity"], "1")
 
 
 class DiscogsCollectionImportTests(unittest.TestCase):
@@ -222,6 +330,7 @@ class DiscogsCollectionImportTests(unittest.TestCase):
         self.assertEqual(rows[0]["Tags"], "")
         self.assertEqual(rows[1]["Catalog#"], "CAT-202")
         self.assertEqual(rows[1]["Discogs URL"], "https://www.discogs.com/release/202")
+        self.assertEqual(rows[1]["Quantity"], "1")
         self.assertEqual(rows[1]["Year"], "1981")
         self.assertEqual(rows[1]["side_H"], "New Record Side H")
 

@@ -241,6 +241,7 @@ function readItems(csv) {
       type,
       title: value(row, "Book Title"),
       isbn: normalizeIdentifier(value(row, "ISBN")),
+      quantity: value(row, "Quantity") || "1",
       cover: type === "vinyl" ? value(row, "Vinyl cover image") || value(row, "Book cover image") : value(row, "Book cover image"),
       pages: value(row, "page length"),
       shelf: value(row, "Bookshelf"),
@@ -602,6 +603,7 @@ function renderDetail(index) {
       link.textContent = "View on Discogs";
       copy.append(link);
     }
+    if (Number(item.quantity) >= 2) addDetailField(copy, "Quantity", item.quantity);
   } else {
     addDetailField(copy, "ISBN", item.isbn);
     addDetailField(copy, "Page length", item.pages);
@@ -609,6 +611,7 @@ function renderDetail(index) {
     addDetailField(copy, "Summary", item.summary);
     addDetailField(copy, "Notes", item.notes);
     addDetailField(copy, "Tags", item.tags);
+    if (Number(item.quantity) >= 2) addDetailField(copy, "Quantity", item.quantity);
   }
 
   const coverColumn = document.createElement("div");
