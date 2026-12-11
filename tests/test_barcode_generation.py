@@ -86,7 +86,7 @@ class BarcodeGenerationTests(unittest.TestCase):
 
         def import_without_reportlab(name, *args, **kwargs):
             if name == "reportlab" or name.startswith("reportlab."):
-                raise ModuleNotFoundError("No module named 'reportlab'")
+                raise ModuleNotFoundError("No module named 'reportlab'", name="reportlab")
             return real_import(name, *args, **kwargs)
 
         with tempfile.TemporaryDirectory() as temporary_directory:

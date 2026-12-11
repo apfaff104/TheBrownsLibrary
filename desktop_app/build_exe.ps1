@@ -10,6 +10,7 @@ if (-not (Test-Path $python)) {
 }
 
 & $python -m PyInstaller --noconfirm --clean --onefile --windowed `
+    --collect-submodules reportlab.graphics.barcode `
     --icon $icon `
     --name library_manager `
     --distpath $PSScriptRoot `

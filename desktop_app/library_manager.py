@@ -403,10 +403,18 @@ def generate_barcode_pdf(entries: list[dict[str, str]], pdf_path: Path) -> int:
         from reportlab.lib.pagesizes import letter
         from reportlab.pdfgen.canvas import Canvas
     except ModuleNotFoundError as error:
-        raise ValueError(
-            "Barcode PDF support requires ReportLab. In the Python environment used to "
-            "run this program, install dependencies with: python -m pip install -r requirements-build.txt"
-        ) from error
+        if error.name == "reportlab":
+            message = (
+                "Barcode PDF support requires ReportLab. For the Python version used to "
+                "run this program, install dependencies with: "
+                "python -m pip install -r requirements-build.txt"
+            )
+        else:
+            message = (
+                f"The barcode PDF package is missing a bundled module ({error.name}). "
+                "Rebuild the executable by running desktop_app\\build_exe.ps1."
+            )
+        raise ValueError(message) from error
 
     page_width, page_height = letter
     tile_width = 1.25 * 72
