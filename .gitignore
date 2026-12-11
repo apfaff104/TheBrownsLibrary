@@ -1,7 +1,15 @@
-# Local Google OAuth credentials and tokens
+# Local API credentials and checkout history
 desktop_app/credentials.json
 desktop_app/token.json
+Assets/checkout_in_brownslibrary.csv
+
 
 # Python-generated files
 __pycache__/
 *.py[cod]
+
+# PyInstaller build artifacts
+/desktop_app/build/
+/desktop_app/library_manager.spec
+/desktop_app/library_manager.exe
+/desktop_app/library_manager - Shortcut.lnk

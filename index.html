@@ -3,44 +3,105 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Search and browse the books in my personal library.">
-  <title>My Library</title>
+  <meta name="description" content="Search and browse the books and vinyl records in my personal library.">
+  <title>Ex Libris the Brown Family</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
 </head>
 <body>
+  <section id="password-gate" class="password-gate" aria-labelledby="password-prompt">
+    <div class="password-gate__content">
+      <img class="password-gate__logo" src="Assets/ex%20libris%20stamp_white.png" alt="">
+      <p id="password-prompt" class="password-gate__prompt">Input password to start browsing</p>
+      <form id="password-form" class="password-form">
+        <label class="visually-hidden" for="password-input">Password</label>
+        <input id="password-input" type="password" autocomplete="current-password" required>
+        <button type="submit">Enter password</button>
+      </form>
+      <p id="password-error" class="password-error" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <div id="library-site" hidden>
   <header class="site-header">
-    <a class="site-title" href="./" aria-label="My Library home">My Library</a>
+    <div class="site-header__actions">
+      <a class="site-title" href="./" aria-label="Ex Libris the Brown Family home">Ex Libris the Brown Family</a>
+      <button id="visual-toggle-button" class="visual-mode-button" type="button">Browse the Library Visually</button>
+      <button id="visual-back-button" class="visual-mode-button visual-back-button" type="button" hidden>Back</button>
+    </div>
     <p id="book-count" class="book-count" aria-live="polite">Loading library…</p>
   </header>
 
   <main id="app" class="page-content">
     <section id="library-view" aria-labelledby="library-heading">
-      <h1 id="library-heading">The collection</h1>
-      <div class="toolbar">
-        <label class="search-control" for="search-input">
-          <span>Search</span>
-          <input id="search-input" type="search" placeholder="Title, ISBN, shelf, tags…" autocomplete="off">
-        </label>
-        <label class="sort-control" for="sort-select">
-          <span>Sort by</span>
-          <select id="sort-select">
-            <option value="title-asc">Title (A–Z)</option>
-            <option value="title-desc">Title (Z–A)</option>
-            <option value="shelf-asc">Bookshelf</option>
-            <option value="pages-desc">Page length (longest)</option>
-            <option value="pages-asc">Page length (shortest)</option>
-          </select>
-        </label>
+      <div class="library-heading-row">
+        <h1 id="library-heading">Books</h1>
+        <button id="playlist-mode-button" class="playlist-mode-button" type="button" hidden>Make Playlist Requests</button>
       </div>
-      <p id="status-message" class="status-message" role="status">Loading books…</p>
-      <ul id="book-list" class="book-list" aria-label="Books"></ul>
+      <div class="catalog-layout">
+        <aside id="playlist-panel" class="playlist-panel" aria-labelledby="playlist-heading" hidden>
+          <h2 id="playlist-heading">Playlist</h2>
+          <ol id="playlist-items" class="playlist-items"></ol>
+          <button id="playlist-email-button" class="playlist-email-button" type="button" disabled>Email Requests</button>
+        </aside>
+        <div class="catalog-content">
+          <div class="collection-tabs" role="group" aria-label="Collection type">
+            <button class="collection-tab is-active" type="button" data-collection="book" aria-pressed="true">Books</button>
+            <button class="collection-tab" type="button" data-collection="vinyl" aria-pressed="false">Vinyls</button>
+          </div>
+          <div class="toolbar">
+            <label class="search-control" for="search-input">
+              <span>Search</span>
+              <input id="search-input" type="search" placeholder="Title, ISBN or barcode, artist, tags…" autocomplete="off">
+            </label>
+            <label class="sort-control" for="sort-select">
+              <span>Sort by</span>
+              <select id="sort-select">
+                <option value="title-asc">Title (A–Z)</option>
+                <option value="title-desc">Title (Z–A)</option>
+                <option value="shelf-asc">Bookshelf</option>
+                <option value="pages-desc">Page length (longest)</option>
+                <option value="pages-asc">Page length (shortest)</option>
+              </select>
+            </label>
+          </div>
+          <p id="status-message" class="status-message" role="status">Loading library…</p>
+          <ul id="book-list" class="book-list" aria-label="Library items"></ul>
+        </div>
+      </div>
     </section>
 
     <section id="detail-view" aria-live="polite" hidden>
       <button id="back-button" class="back-button" type="button">← Back to library</button>
       <article id="book-detail" class="book-detail"></article>
     </section>
+
+    <section id="request-view" aria-labelledby="request-heading" hidden>
+      <button id="request-back-button" class="back-button" type="button">← Back to item</button>
+      <h1 id="request-heading">Request to Borrow</h1>
+      <p id="request-item-description"></p>
+      <form id="borrow-request-form" class="borrow-request-form">
+        <label for="request-name">Your Name</label>
+        <input id="request-name" name="name" type="text" autocomplete="name" required>
+        <label for="request-email">Contact Email</label>
+        <input id="request-email" name="email" type="email" autocomplete="email" required>
+        <button class="request-submit-button" type="submit">Draft an Email Request</button>
+      </form>
+    </section>
+
+    <section id="visual-library-view" aria-label="Visual library browser" hidden>
+      <div class="visual-library-stage">
+        <div id="visual-image-frame" class="visual-image-frame">
+          <img id="visual-library-image" class="visual-library-image" src="Assets/visuallib.png" alt="Visual map of the library" draggable="false">
+          <button id="visual-vinyl-hotspot" class="visual-map-hotspot" type="button" aria-label="Open the vinyls visual"></button>
+          <button id="visual-books-hotspot" class="visual-map-hotspot" type="button" aria-label="Open the books visual"></button>
+        </div>
+      </div>
+    </section>
   </main>
+  <div class="site-mark" aria-hidden="true">
+    <img src="Assets/ex%20libris%20stamp_green.png" alt="">
+  </div>
+  </div>
 </body>
 </html>
