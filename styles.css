@@ -556,6 +556,7 @@ input:focus, select:focus, button:focus-visible, a:focus-visible {
 .request-submit-button:hover { background: #743d3a; }
 
 @media (max-width: 560px) {
+  body { height: 133.333vh; height: 133.333dvh; }
   .site-header { align-items: flex-start; flex-direction: column; gap: .35rem; }
   .site-header__actions { flex-wrap: wrap; gap: .75rem; }
   .site-title { font-size: 1.4rem; }
